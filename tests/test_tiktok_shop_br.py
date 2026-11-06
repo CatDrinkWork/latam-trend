@@ -17,6 +17,7 @@ from app.tiktok_shop_br import (
     follow_http_until_app_scheme,
     load_latest,
     lookup_rate,
+    normalize_keyword_row,
     normalize_product_url,
     parse_request,
     products_to_csv,
@@ -109,6 +110,19 @@ def test_resolve_shop_id_from_id_link_and_short_link(monkeypatch):
         lambda url: "snssdk1180://ec/store?sellerId=7495123456789",
     )
     assert resolve_shop_id("https://vt.tiktok.com/ZSAb1/") == "7495123456789"
+
+
+def test_keyword_cover_url_becomes_the_product_image():
+    product = normalize_keyword_row({
+        "product_id": "1732417183133045601",
+        "product_title": "Capinha MagSafe",
+        "real_price": "19.90",
+        "currency": "BRL",
+        "cover_url": "https://p16-oec-va.ibyteimg.com/tos-maliva-i-o3syd03w52-us/capinha.jpeg",
+        "seller": {"cover_url": "https://example.com/shop-avatar.jpg", "seller_id": "7495000000000000001", "seller_name": "Loja"},
+    }, keyword="capinha", rate=1.21)
+    assert product["image_url"] == "https://p16-oec-va.ibyteimg.com/tos-maliva-i-o3syd03w52-us/capinha.jpeg"
+    assert "shop-avatar" not in product["image_url"]
 
 
 def test_product_links_are_normalized_to_the_detail_actor_url():

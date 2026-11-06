@@ -189,6 +189,27 @@ def _category_text(value: Any) -> str:
     return ""
 
 
+# 关键词搜索的主图在 cover_url，不在 images。店铺头像也叫 cover_url，但挂在 seller 里，不能当成商品图。
+_PRODUCT_IMAGE_KEYS = (
+    "images", "image", "cover", "cover_url", "product_cover", "product_image",
+    "image_url", "main_image", "primaryImage", "productImage", "thumbnail",
+)
+
+
+def _product_images(item: dict[str, Any]) -> list[str]:
+    found: list[str] = []
+    for key in _PRODUCT_IMAGE_KEYS:
+        if item.get(key) not in (None, "", [], {}):
+            found.extend(_urls_from(item.get(key)))
+    unique: list[str] = []
+    seen: set[str] = set()
+    for url in found:
+        if url not in seen:
+            seen.add(url)
+            unique.append(url)
+    return unique
+
+
 def _urls_from(value: Any) -> list[str]:
     found: list[str] = []
     if isinstance(value, str):
@@ -328,7 +349,7 @@ def normalize_keyword_row(item: dict[str, Any], *, keyword: str, rate: float) ->
     product["seller_id"] = str(seller.get("seller_id") or item.get("seller_id") or "")
     product["seller_name"] = _clean_text(seller.get("seller_name") or item.get("seller_name") or "")
     product["category"] = _category_text(item.get("category"))
-    images = _urls_from(item.get("images") or item.get("image") or item.get("cover"))
+    images = _product_images(item)
     product["images"] = images
     product["image_url"] = images[0] if images else ""
     product["skus"] = _normalize_skus(item.get("skus"))
@@ -361,7 +382,7 @@ def normalize_detail_row(item: dict[str, Any], *, product_url: str, rate: float)
     product["seller_id"] = str(seller.get("seller_id") or "")
     product["seller_name"] = _clean_text(seller.get("seller_name") or "")
     product["category"] = _category_text(item.get("category"))
-    images = _urls_from(item.get("images") or item.get("image"))
+    images = _product_images(item)
     product["images"] = images
     product["image_url"] = images[0] if images else ""
     product["skus"] = _normalize_skus(item.get("skus"))
@@ -410,6 +431,9 @@ def normalize_store_row(item: dict[str, Any], *, source_id: str, shop_id: str, r
         product["seller_name"] = _clean_text(item.get("shopName") or item.get("seller_name") or "")
         product["category"] = _category_text(item.get("category"))
         product["url"] = _clean_text(item.get("url") or "")
+        images = _product_images(item)
+        product["images"] = images
+        product["image_url"] = images[0] if images else ""
         product["rating"] = _money(item.get("rating"))
         product["review_count"] = _count(item.get("reviewCount") or item.get("review_count"))
     _apply_identity(product)
