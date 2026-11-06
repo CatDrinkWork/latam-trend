@@ -49,6 +49,7 @@ hiddenimports += [
     "app.print_artwork",
     "app.print_png",
     "app.models",
+    "app.tiktok_shop_br",
 ]
 
 # certifi 的 cacert.pem 作为数据文件带上，保证 httpx 走 https 时能校验证书。

@@ -68,6 +68,13 @@ class Settings:
     ai_image_timeout_seconds: int = int(os.getenv("AI_IMAGE_TIMEOUT_SECONDS", "180"))
     ai_artwork_dir: Path = ROOT / os.getenv("AI_ARTWORK_DIR", "data/ai-artwork")
     request_timeout_seconds: int = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "20"))
+    # 巴西 TikTok Shop 走 Apify。令牌只从环境读取，禁止写进代码或提交到仓库。
+    apify_token: str = os.getenv("APIFY_TOKEN", "").strip()
+    apify_max_charge_usd: float = float(os.getenv("APIFY_MAX_TOTAL_CHARGE_USD", "1"))
+    apify_run_timeout_seconds: int = int(os.getenv("APIFY_RUN_TIMEOUT_SECONDS", "180"))
+    # 2026-11 前后雷亚尔兑人民币大约 1.21；页面可改，也可临时拉一次公开汇率。
+    brl_cny_rate: float = float(os.getenv("BRL_CNY_RATE", "1.21"))
+    tiktok_shop_dir: Path = ROOT / "data" / "tiktok-shop"
     use_system_proxy: bool = os.getenv("USE_SYSTEM_PROXY", "false").strip().lower() in {"1", "true", "yes", "on"}
     outbound_proxy: str = os.getenv("OUTBOUND_PROXY", "").strip()
     # 仅在本机代理替换 HTTPS 证书且本机已确认代理可信时启用。
@@ -82,3 +89,4 @@ settings.ai_artwork_dir.mkdir(parents=True, exist_ok=True)
 settings.inbox_dir.mkdir(parents=True, exist_ok=True)
 settings.public_pages_dir.mkdir(parents=True, exist_ok=True)
 settings.marketplace_pages_dir.mkdir(parents=True, exist_ok=True)
+settings.tiktok_shop_dir.mkdir(parents=True, exist_ok=True)

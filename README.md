@@ -76,6 +76,31 @@ Windows 也可直接双击 启动看板.bat。
 Instagram、TikTok 和销售平台只允许通过授权接口、第三方合规服务或人工导入接入，不包含绕过登录、验证码或平台风控的抓取代码。
 公开页面采集也不使用密码、Cookie、验证码或后台地址；页面需要登录、动态渲染失败或拒绝访问时，来源会显示失败，不会把缺失指标当成 0。
 
+## 巴西 TikTok Shop 商品拉取
+
+看板右上角「巴西店品」，或直接打开 http://127.0.0.1:8000/tiktok-shop 。
+
+在 `.env` 里配置下面几项。令牌只放在本机，不要写进代码，也不要提交到仓库：
+
+```env
+APIFY_TOKEN=
+APIFY_MAX_TOTAL_CHARGE_USD=1
+APIFY_RUN_TIMEOUT_SECONDS=180
+BRL_CNY_RATE=1.21
+```
+
+`APIFY_TOKEN` 是 Apify 控制台的 API 令牌。`APIFY_MAX_TOTAL_CHARGE_USD` 是单次拉取的花费上限，会作为每次 Actor 运行的 `maxTotalChargeUsd`。`BRL_CNY_RATE` 是雷亚尔兑人民币，页面上的价格会同时显示 BRL 和按这个汇率换算的人民币；页面也可以临时读取一次公开汇率，读不到就用这里的配置（2026 年 11 月大约 1.21）。
+
+页面上可以填：
+
+- 店铺：数字 seller ID、TikTok 店铺链接，或 `https://vt.tiktok.com/XXXX/` 这类短链。短链的 HTTP 跳转会落到 `snssdk1180://ec/store?sellerId=<id>`，程序只解析这个地址里的 `sellerId`，不会再请求 App scheme。
+- 关键词：巴西站搜索。每页最多 10 条，需要更多时按 `page` 自动翻页。这个接口经常夹带不相关热销，可以填「标题需包含」把标题里没有这个词的结果滤掉（滤掉的行仍会计费）。
+- 单个商品：商品链接或商品 ID。`shop.tiktok.com/.../pdp/...` 会先抽出数字 ID，再转成详情接口唯一接受的 `https://www.tiktok.com/view/product/<id>`。
+
+点拉取之前会按 Apify 免费档标价显示预估花费；跑完后如果 Actor 返回了 `usageTotalUsd`，页面显示实际花费。结果在表格里，可导出 CSV（也保留最近一次结果在 `data/tiktok-shop/latest.json`）。
+
+店铺默认用 `lergassy/tiktok-shop-top-products-scraper`（近 30 天、按销售额、巴西）。免费计划只返回缓存，并可能夹带 `type=notice` 的说明，这些说明会显示在表格上方，不会当成商品。付费计划才是该店的完整数据，每个店铺至少 25 条。下拉可以换成 `unseenuser/TikTok-Shop-Scraper` 的 `shop_catalog`（`region=BR`）作为备选。要再换一个店铺源，在 `app/tiktok_shop_br.py` 的 `STORE_ACTORS` 里加一项即可。
+
 ## 输出目录
 
 - data/reports：日报 JSON。
