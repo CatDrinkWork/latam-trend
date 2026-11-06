@@ -1,0 +1,198 @@
+{
+  "news": [
+    {
+      "id": "google-news-sports-br",
+      "name": "Google News 巴西体育",
+      "url": "https://news.google.com/rss/search?q=Brasil+futebol+OR+esportes+OR+campeonato&hl=pt-BR&gl=BR&ceid=BR%3Apt-BR",
+      "category": "体育",
+      "market": "BR",
+      "language": "pt-BR",
+      "weight": 0.85
+    },
+    {
+      "id": "google-news-entertainment-br",
+      "name": "Google News 巴西娱乐",
+      "url": "https://news.google.com/rss/search?q=Brasil+show+OR+cantor+OR+celebridade+OR+festival&hl=pt-BR&gl=BR&ceid=BR%3Apt-BR",
+      "category": "演唱会与明星",
+      "market": "BR",
+      "language": "pt-BR",
+      "weight": 0.8
+    },
+    {
+      "id": "google-news-anime-movies-br",
+      "name": "Google News 巴西动漫与电影",
+      "url": "https://news.google.com/rss/search?q=Brasil+anime+OR+filme+OR+estreia+OR+série+OR+cinema&hl=pt-BR&gl=BR&ceid=BR%3Apt-BR",
+      "category": "动漫与电影",
+      "market": "BR",
+      "language": "pt-BR",
+      "weight": 0.8
+    }
+  ],
+  "media": [
+    {
+      "id": "globo-br",
+      "name": "Globo 巴西",
+      "url": "https://news.google.com/rss/search?q=site%3Aglobo.com+Brasil+futebol+OR+show+OR+filme&hl=pt-BR&gl=BR&ceid=BR%3Apt-BR",
+      "provider": "google_news_media_query",
+      "category": "综合趋势",
+      "market": "BR",
+      "language": "pt-BR",
+      "weight": 0.86,
+      "enabled": true
+    },
+    {
+      "id": "uol-br",
+      "name": "UOL 巴西",
+      "url": "https://news.google.com/rss/search?q=site%3Auol.com.br+Brasil+futebol+OR+show+OR+filme&hl=pt-BR&gl=BR&ceid=BR%3Apt-BR",
+      "provider": "google_news_media_query",
+      "category": "综合趋势",
+      "market": "BR",
+      "language": "pt-BR",
+      "weight": 0.84,
+      "enabled": true
+    },
+    {
+      "id": "cnn-brasil",
+      "name": "CNN Brasil",
+      "url": "https://news.google.com/rss/search?q=site%3Acnnbrasil.com.br+Brasil+esportes+OR+show+OR+filme&hl=pt-BR&gl=BR&ceid=BR%3Apt-BR",
+      "provider": "google_news_media_query",
+      "category": "综合趋势",
+      "market": "BR",
+      "language": "pt-BR",
+      "weight": 0.82,
+      "enabled": true
+    },
+    {
+      "id": "omelete-br",
+      "name": "Omelete 巴西娱乐",
+      "url": "https://news.google.com/rss/search?q=site%3Aomelete.com.br+anime+OR+filme+OR+cinema+OR+show&hl=pt-BR&gl=BR&ceid=BR%3Apt-BR",
+      "provider": "google_news_media_query",
+      "category": "综合趋势",
+      "market": "BR",
+      "language": "pt-BR",
+      "weight": 0.82,
+      "enabled": true
+    }
+  ],
+  "trends": [
+    {
+      "id": "google-trends-daily-br",
+      "name": "Google Trends 巴西每日趋势",
+      "url": "https://trends.google.com/trending/rss?geo=BR",
+      "category": "综合趋势",
+      "market": "BR",
+      "language": "pt-BR",
+      "weight": 0.9,
+      "provider": "google_trends_rss",
+      "enabled": true
+    }
+  ],
+  "youtube": [
+    {
+      "id": "youtube-sports-br",
+      "name": "YouTube 巴西体育",
+      "query": "Brasil futebol esportes campeonato",
+      "category": "体育",
+      "market": "BR",
+      "language": "pt-BR",
+      "youtube_language": "pt",
+      "region_code": "BR",
+      "weight": 0.75,
+      "max_results": 25,
+      "enabled": true
+    },
+    {
+      "id": "youtube-entertainment-br",
+      "name": "YouTube 巴西娱乐",
+      "query": "Brasil show estreia anime filme",
+      "category": "演唱会与明星",
+      "market": "BR",
+      "language": "pt-BR",
+      "region_code": "BR",
+      "weight": 0.75,
+      "max_results": 25,
+      "enabled": true
+    }
+  ],
+  "instagram": [
+    {
+      "id": "instagram-authorized-br",
+      "hidden": true,
+      "name": "Instagram 巴西授权账号或 Hashtag",
+      "mode": "manual_import",
+      "match_tokens": ["instagram"],
+      "market": "BR"
+    }
+  ],
+  "tiktok": [
+    {
+      "id": "tiktok-authorized-br",
+      "hidden": true,
+      "name": "TikTok 巴西授权账号或 Hashtag",
+      "mode": "manual_import",
+      "match_tokens": ["tiktok"],
+      "market": "BR"
+    }
+  ],
+  "commerce": [
+    {
+      "id": "commerce-keywords-br",
+      "hidden": true,
+      "name": "TikTok Shop / Mercado Livre / Amazon 巴西搜索数据",
+      "mode": "manual_import",
+      "match_tokens": ["tiktok", "mercado", "amazon", "shop"],
+      "market": "BR"
+    },
+    {
+      "id": "mercado-livre-public-br",
+      "hidden": true,
+      "name": "Mercado Livre 巴西公开商品观察（可选）",
+      "mode": "public_observed",
+      "platform": "mercado_livre",
+      "url": "https://lista.mercadolivre.com.br/",
+      "query": "camisa torcedor",
+      "category": "综合趋势",
+      "market": "BR",
+      "language": "pt-BR",
+      "weight": 0.55,
+      "enabled": true
+    },
+    {
+      "id": "amazon-public-br",
+      "name": "Amazon Brasil 公开商品观察（可选）",
+      "mode": "public_observed",
+      "platform": "amazon",
+      "url": "https://www.amazon.com.br/",
+      "query": "camisa torcedor",
+      "category": "综合趋势",
+      "market": "BR",
+      "language": "pt-BR",
+      "weight": 0.55,
+      "enabled": true
+    },
+    {
+      "id": "tiktok-shop-public-br",
+      "hidden": true,
+      "name": "TikTok Shop 巴西公开商品观察（可选）",
+      "mode": "public_observed",
+      "platform": "tiktok_shop",
+      "url": "",
+      "query": "",
+      "category": "综合趋势",
+      "market": "BR",
+      "language": "pt-BR",
+      "weight": 0.55,
+      "enabled": true
+    },
+    {
+      "id": "mercado-livre-authorized-br",
+      "hidden": true,
+      "name": "Mercado Livre 巴西官方授权接口（可选）",
+      "mode": "authorized",
+      "platform": "mercado_livre",
+      "market": "BR",
+      "enabled": false
+    }
+  ],
+  "public_pages": []
+}

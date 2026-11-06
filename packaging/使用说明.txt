@@ -1,0 +1,38 @@
+拉美体育文娱趋势选品助手 · 桌面版使用说明
+================================================
+
+【这是什么】
+本文件夹是「拉美体育文娱趋势选品助手」的免安装桌面版，已用 PyInstaller 冻结成
+可执行程序，内部使用，API 密钥（YouTube、中转站图像服务等）已随包内置，同事拿到
+后无需再配置 .env，也无需安装 Python。
+
+【怎么运行】
+1. 双击 LatamTrendAssistant.exe（会保留一个黑色控制台窗口，属正常现象）。
+2. 等待几秒，程序会自动打开浏览器并进入看板：http://127.0.0.1:8000/
+3. 使用完毕后，直接关闭那个控制台窗口即可停止服务。
+
+首次运行会在 exe 同级自动创建 data 目录，数据库、日报、设计图（SVG 与 4096 透明 PNG）
+都存在这里；整个文件夹可整体拷贝到其它电脑，data 会跟着走。
+
+【密钥与配置位置】
+- 运行密钥内置在 _internal\.env（内部使用）。
+  如需在某个部署机上临时改密钥，可在 exe 同级放一个 .env，程序会优先读它。
+- 数据源与品类词配置内置在 _internal\config\sources.json、sources-br.json。
+- 市场、定时研究时间等都来自内置 .env（当前默认市场 BR，每天 08:00 自动研究）。
+
+【功能状态】
+- 网页看板、立即研究、精选机会二创 AI 配图（gpt-image）均已随包可用。
+- 4096×4096 RGBA 透明背景 PNG 已随包正常输出（cairo 原生渲染栈与 Pillow 编解码库
+  均已打入 _internal，无需在目标机额外安装任何系统库）。
+- 程序监听本机 8000 端口，若端口被占用，请释放端口后重试。
+- 建议保留文件夹英文名 LatamTrendAssistant 与 _internal 的相对位置，不要单独移动 exe。
+
+【重新打包（维护用）】
+本包的原生渲染依赖（cairo/pillow）必须来自频道自洽的环境，请用专用构建环境打包，
+不要用混用了 defaults 与 conda-forge 的开发环境，否则会出现 fontconfig/intl ABI 冲突：
+    conda create -y -n latam-trend-build --override-channels -c conda-forge python=3.12 cairosvg
+    C:\...\envs\latam-trend-build\python.exe -m pip install -r requirements.txt pyinstaller
+    C:\...\envs\latam-trend-build\python.exe -m PyInstaller packaging\latam-trend.spec --noconfirm --distpath packaging\dist --workpath packaging\build
+产物在 packaging\dist\LatamTrendAssistant\。
+
+—— 本包仅供内部使用，请勿外传（内含 API 密钥）。

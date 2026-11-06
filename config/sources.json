@@ -1,0 +1,127 @@
+{
+  "news": [
+    {
+      "id": "google-news-sports-mx",
+      "name": "Google News 墨西哥体育",
+      "url": "https://news.google.com/rss/search?q=Mexico+deportes+OR+futbol+OR+liga&hl=es-419&gl=MX&ceid=MX%3Aes-419",
+      "category": "体育",
+      "market": "MX",
+      "language": "es-MX",
+      "weight": 0.85
+    },
+    {
+      "id": "google-news-entertainment-mx",
+      "name": "Google News 墨西哥娱乐",
+      "url": "https://news.google.com/rss/search?q=Mexico+concierto+OR+cantante+OR+celebridad&hl=es-419&gl=MX&ceid=MX%3Aes-419",
+      "category": "演唱会与明星",
+      "market": "MX",
+      "language": "es-MX",
+      "weight": 0.8
+    },
+    {
+      "id": "google-news-anime-movies-mx",
+      "name": "Google News 墨西哥动漫与电影",
+      "url": "https://news.google.com/rss/search?q=Mexico+anime+OR+pelicula+OR+estreno+OR+serie&hl=es-419&gl=MX&ceid=MX%3Aes-419",
+      "category": "动漫与电影",
+      "market": "MX",
+      "language": "es-MX",
+      "weight": 0.8
+    }
+  ],
+  "media": [
+    {
+      "id": "el-universal-mx",
+      "name": "El Universal 墨西哥",
+      "url": "https://news.google.com/rss/search?q=site%3Aeluniversal.com.mx+Mexico+deportes+OR+concierto+OR+pelicula&hl=es-419&gl=MX&ceid=MX%3Aes-419",
+      "provider": "google_news_media_query",
+      "category": "综合趋势",
+      "market": "MX",
+      "language": "es-MX",
+      "weight": 0.86,
+      "enabled": true
+    },
+    {
+      "id": "milenio-mx",
+      "name": "Milenio 墨西哥",
+      "url": "https://news.google.com/rss/search?q=site%3Amilenio.com+Mexico+deportes+OR+concierto+OR+pelicula&hl=es-419&gl=MX&ceid=MX%3Aes-419",
+      "provider": "google_news_media_query",
+      "category": "综合趋势",
+      "market": "MX",
+      "language": "es-MX",
+      "weight": 0.84,
+      "enabled": true
+    },
+    {
+      "id": "excelsior-mx",
+      "name": "Excélsior 墨西哥",
+      "url": "https://news.google.com/rss/search?q=site%3Aexcelsior.com.mx+Mexico+deportes+OR+concierto+OR+pelicula&hl=es-419&gl=MX&ceid=MX%3Aes-419",
+      "provider": "google_news_media_query",
+      "category": "综合趋势",
+      "market": "MX",
+      "language": "es-MX",
+      "weight": 0.82,
+      "enabled": true
+    }
+  ],
+  "trends": [
+    {
+      "id": "google-trends-daily-mx",
+      "name": "Google Trends 墨西哥每日趋势",
+      "url": "https://trends.google.com/trending/rss?geo=MX",
+      "category": "综合趋势",
+      "market": "MX",
+      "language": "es-MX",
+      "weight": 0.9,
+      "provider": "google_trends_rss",
+      "enabled": true
+    }
+  ],
+  "youtube": [
+    {
+      "id": "youtube-sports-mx",
+      "name": "YouTube 墨西哥体育",
+      "query": "Mexico futbol deportes",
+      "category": "体育",
+      "weight": 0.75,
+      "max_results": 25,
+      "enabled": true
+    },
+    {
+      "id": "youtube-entertainment-mx",
+      "name": "YouTube 墨西哥娱乐",
+      "query": "Mexico concierto estreno anime",
+      "category": "演唱会与明星",
+      "weight": 0.75,
+      "max_results": 25,
+      "enabled": true
+    }
+  ],
+  "instagram": [
+    {
+      "id": "instagram-authorized-mx",
+      "name": "Instagram 授权账号或 Hashtag",
+      "mode": "manual_import",
+      "match_tokens": ["instagram"],
+      "market": "MX"
+    }
+  ],
+  "tiktok": [
+    {
+      "id": "tiktok-authorized-mx",
+      "name": "TikTok 授权账号或 Hashtag",
+      "mode": "manual_import",
+      "match_tokens": ["tiktok"],
+      "market": "MX"
+    }
+  ],
+  "commerce": [
+    {
+      "id": "commerce-keywords-mx",
+      "name": "TikTok Shop / Mercado Libre / Amazon 搜索数据",
+      "mode": "manual_import",
+      "match_tokens": ["tiktok", "mercado", "amazon", "shop"],
+      "market": "MX"
+    }
+  ],
+  "public_pages": []
+}

@@ -1,0 +1,33 @@
+{
+  "manifest_version": 3,
+  "name": "TikTok Shop 选品采集（本地看板对接）",
+  "version": "0.1.0",
+  "description": "在你已登录的浏览器里静默采集 TikTok Shop 搜索/类目/商品页的商品数据，一键回传本地趋势看板或导出 CSV/JSON。不上传、不读取任何账号、密码、Cookie 或令牌。",
+  "permissions": ["storage", "unlimitedStorage", "scripting", "downloads", "notifications"],
+  "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "host_permissions": [
+    "https://shop.tiktok.com/*",
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "TikTok Shop 选品采集"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://shop.tiktok.com/*"],
+      "js": ["inject.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://shop.tiktok.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

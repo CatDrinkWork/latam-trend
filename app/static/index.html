@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>拉美趋势选品助手</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261013-3"/>
+</head>
+<body>
+<main class="shell">
+  <header class="topbar">
+    <div><p class="eyebrow" id="market-eyebrow">巴西市场 · POD 研究台</p><h1>体育文娱趋势选品助手</h1><p class="muted">先读完整日报，再从信息流中筛出少量可验证的 T 恤、卫衣和毛毯机会。</p></div>
+    <div class="actions"><label class="market-picker">测试市场<select id="market-select"><option value="BR" selected>巴西 / BR</option><option value="MX">墨西哥 / MX</option></select></label><button id="run-offline" class="secondary">运行演示</button><button id="run-live" class="primary">立即研究</button></div>
+  </header>
+  <section class="status-grid" id="status-grid"></section>
+  <section class="summary" id="summary">正在读取日报...</section>
+  <section class="opportunity-section"><div class="section-heading"><div><p class="eyebrow">少量高价值候选</p><h2>精选机会</h2></div><span id="opportunity-count"></span></div><div class="opportunity-grid" id="opportunities"></div></section>
+  <section class="tk-hot-section" id="tk-hot-section" hidden><div class="section-heading"><div><p class="eyebrow">TikTok Shop + Amazon 公开商品（插件采集 + 后端抓取）</p><h2>商品热品</h2></div><div class="tk-hot-tools"><span id="tk-hot-count"></span><label class="tk-hot-platform-filter"><span class="tk-hot-platform-label">平台</span><select id="tk-hot-platform"><option value="">全部平台</option><option value="TikTok Shop">TikTok Shop</option><option value="Amazon">Amazon</option><option value="Mercado Livre">Mercado Livre</option></select></label><label class="tk-hot-search"><span class="tk-hot-search-label">搜索</span><input id="tk-hot-search" type="search" placeholder="按商品名或搜索词筛选" autocomplete="off"/></label><label class="tk-hot-view"><span class="tk-hot-view-label">视图</span><select id="tk-hot-view" title="网页版没有店铺入口，同一商家的商品只能靠多类目页、多搜索词攒齐，用“按店铺”归组看覆盖率"><option value="">平铺</option><option value="shop">按店铺</option></select></label><label class="tk-hot-sort"><span class="tk-hot-sort-label">排序</span><select id="tk-hot-sort"><option value="sold">按销量</option><option value="price">按价格</option><option value="rating">按评分</option></select></label><button id="tk-hot-order" class="secondary tk-hot-order" type="button" title="切换升序 / 降序">↓ 降序</button><button id="tk-hot-clear" class="secondary tk-hot-clear" type="button" title="清空本列表的全部商品数据：插件采集 + 后端抓取（TikTok Shop / Amazon / Mercado Livre，不可恢复）；下一次立即研究会重新抓取">清除列表</button></div></div><div class="tk-hot-grid" id="tk-hot"></div></section>
+  <details class="group-panel" id="collector-group">
+    <summary class="group-panel-summary">数据采集与导入配置（公开页面 · 商品页面 · 文件导入）</summary>
+    <section class="collector-panel config-panel" id="public-page-panel">
+    <div class="source-heading config-panel-header"><div><p class="eyebrow">第一阶段 · 公开页面</p><h2>配置公开 Instagram / TikTok 页面 <span id="public-page-meta" class="config-panel-meta">尚未读取配置</span></h2></div><div class="config-panel-tools"><span class="generated-at">仅填无需登录的公开 URL</span><button id="toggle-public-pages" class="secondary config-panel-toggle" type="button" aria-controls="public-page-config-body" aria-expanded="false">展开配置</button></div></div>
+    <div id="public-page-config-body" class="config-panel-body" hidden>
+      <p class="collector-note">系统只读取公开页面返回的标题、文案、话题词和页面可见指标；不要填写密码、Cookie、验证码或后台地址。</p>
+      <div id="public-page-fields"></div>
+      <div class="collector-actions"><button id="add-public-page" class="secondary">添加公开页面</button><button id="save-public-pages" class="primary">保存采集配置</button><span id="public-page-message" class="muted"></span></div>
+    </div>
+  </section>
+  <section class="collector-panel config-panel" id="marketplace-panel">
+    <div class="source-heading config-panel-header"><div><p class="eyebrow">第二阶段 · 公开市场信号</p><h2>配置商品公开页面 <span id="marketplace-meta" class="config-panel-meta">尚未读取配置</span></h2></div><div class="config-panel-tools"><span class="generated-at">不需要登录、密码或验证码</span><button id="toggle-marketplace" class="secondary config-panel-toggle" type="button" aria-controls="marketplace-config-body" aria-expanded="false">展开配置</button></div></div>
+    <div id="marketplace-config-body" class="config-panel-body" hidden>
+      <p class="collector-note">填写 Mercado Livre、Amazon 或 TikTok Shop 的公开商品页或公开搜索结果页。系统只记录页面明确显示的标题、价格、评价和已售提示；无法读取时显示未验证。</p>
+      <div id="marketplace-fields"></div>
+      <div class="collector-actions"><button id="add-marketplace" class="secondary">添加商品页面</button><button id="save-marketplace" class="primary">保存市场配置</button><span id="marketplace-message" class="muted"></span></div>
+    </div>
+  </section>
+  <section class="collector-panel">
+    <div class="source-heading"><div><p class="eyebrow">第三阶段 · 文件导入</p><h2>导入平台或授权报表</h2></div><span class="generated-at">CSV / JSON · 仅保存在本机</span></div>
+    <p class="collector-note">导入你有权访问的 Instagram、TikTok、TikTok Shop、Mercado Livre 或 Amazon 报表。系统会校验字段并将来源标记为“用户或平台导入文件”。</p>
+    <div class="collector-actions"><input id="import-file" type="file" accept=".csv,.json"/><button id="upload-import" class="primary">上传并校验</button><span id="import-message" class="muted"></span></div>
+  </section>
+  </details>
+  <details class="group-panel" id="source-group">
+    <summary class="group-panel-summary">数据来源与接入状态</summary>
+    <section class="source-panel" id="source-panel"></section>
+  </details>
+  <details class="group-panel" id="digest-group">
+    <summary class="group-panel-summary">信息密集型日报（点击展开）</summary>
+    <section class="digest-panel" id="digest-panel"></section>
+  </details>
+  <section class="feed-section"><div class="section-heading"><div><p class="eyebrow">完整信息流</p><h2>日报信息流</h2></div><span id="feed-count"></span></div><div class="feed-table-wrap"><table class="feed-table"><thead><tr><th>主题</th><th>分类</th><th>来源</th><th>内部排序</th><th>风险</th><th>详情</th></tr></thead><tbody id="feed"></tbody></table></div></section>
+</main>
+<script src="/static/app.js?v=20261013-5"></script>
+</body>
+</html>

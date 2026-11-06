@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>TikTok Shop 选品采集</title>
+  <style>
+    :root { --line:#e2e8e2; --muted:#66706a; --accent:#0b7a43; --bg:#f7faf7; }
+    * { box-sizing: border-box; }
+    body { width: 400px; margin: 0; font: 13px/1.5 system-ui, "Segoe UI", "Microsoft YaHei", sans-serif; color:#1f2a24; background:var(--bg); }
+    header { padding: 12px 14px; background:#fff; border-bottom:1px solid var(--line); }
+    header h1 { margin:0; font-size:15px; }
+    header p { margin:4px 0 0; color:var(--muted); font-size:11px; }
+    .wrap { padding: 12px 14px; }
+    .row { margin-bottom: 12px; }
+    .label { font-size:11px; color:var(--muted); margin-bottom:6px; }
+    .chips { display:flex; flex-wrap:wrap; gap:6px; }
+    .chip { border:1px solid var(--line); background:#fff; border-radius:14px; padding:4px 10px; cursor:pointer; font-size:12px; }
+    .chip:hover { border-color:var(--accent); color:var(--accent); }
+    textarea, input[type=text], input[type=number], select { width:100%; border:1px solid var(--line); border-radius:6px; padding:6px 8px; font:inherit; resize:vertical; background:#fff; }
+    textarea { min-height:44px; }
+    .fieldgrid { display:grid; grid-template-columns:1fr 1fr; gap:6px 8px; margin-top:6px; }
+    .fieldgrid .fld { display:flex; flex-direction:column; gap:2px; }
+    .fieldgrid .fld > span { font-size:11px; color:var(--muted); }
+    .fieldgrid .fld.full { grid-column:1 / -1; }
+    button.primary, button.secondary { border:none; border-radius:6px; padding:8px 10px; cursor:pointer; font-size:12px; }
+    button.primary { background:var(--accent); color:#fff; }
+    button.primary:disabled, button.secondary:disabled { opacity:.5; cursor:not-allowed; }
+    button.secondary { background:#fff; color:#1f2a24; border:1px solid var(--line); }
+    button.sm { padding:5px 9px; font-size:11px; }
+    .btns { display:flex; gap:8px; flex-wrap:wrap; }
+    .status { min-height:16px; font-size:12px; color:var(--muted); }
+    .status.ok { color:var(--accent); }
+    .status.err { color:#b3261e; }
+    .count { font-weight:600; }
+    .selbar { display:flex; align-items:center; gap:10px; }
+    .selbar .muted { color:var(--muted); font-size:12px; }
+    ul.list { list-style:none; margin:0; padding:0; max-height:280px; overflow:auto; border:1px solid var(--line); border-radius:8px; background:#fff; }
+    ul.list li { display:flex; gap:8px; padding:8px 10px; border-bottom:1px solid var(--line); align-items:flex-start; }
+    ul.list li:last-child { border-bottom:none; }
+    ul.list li .ck { flex:0 0 auto; margin-top:2px; }
+    ul.list li .cbody { flex:1 1 auto; min-width:0; }
+    .t { display:block; font-size:12px; line-height:1.4; max-height:2.8em; overflow:hidden; }
+    .m { display:flex; gap:10px; color:var(--muted); font-size:11px; margin-top:3px; flex-wrap:wrap; }
+    .enriched { color:var(--accent); font-size:11px; margin-top:2px; display:block; }
+    .warn { color:#b3261e; font-size:11px; margin-top:2px; display:block; }
+    .hint { font-size:11px; color:var(--muted); }
+    .kind { font-size:12px; font-weight:600; color:var(--muted); }
+    .kind-pdp { color:#0f766e; }
+    .kind-list { color:#1d4ed8; }
+    details.adv { border:1px solid var(--line); border-radius:8px; padding:6px 10px; background:#fff; }
+    details.adv > summary { cursor:pointer; font-size:12px; color:var(--muted); user-select:none; }
+    details.adv[open] > summary { margin-bottom:6px; color:var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>TikTok Shop 选品采集</h1>
+    <p>只采你已登录浏览器里能看到的公开数据，绝不读取账号 / 令牌。</p>
+  </header>
+  <div class="wrap">
+    <div class="row btns">
+      <button class="primary" id="harvestNow">采集当前页</button>
+    </div>
+
+    <div class="row">
+      <details class="adv">
+        <summary>搜索 / 预设类目</summary>
+        <div class="label" style="margin-top:8px">预设类目（点击打开搜索页，逛到目标页后点「采集当前页」）</div>
+        <div class="chips" id="presets"></div>
+        <div class="label" style="margin-top:8px">自定义搜索词（换行或逗号分隔，可多个）</div>
+        <textarea id="terms" placeholder="camiseta, crop top, conjunto de yoga"></textarea>
+        <div class="btns" style="margin-top:8px">
+          <button class="secondary" id="openSearch">打开搜索页</button>
+        </div>
+      </details>
+    </div>
+
+    <div class="row">
+      <div class="status">已采集 <span class="count" id="count">0</span> 条 · <span id="base">…</span></div>
+    </div>
+
+    <div class="row">
+      <div class="status"><span id="pageKind" class="kind"></span></div>
+    </div>
+
+    <div class="row selbar">
+      <label class="ck"><input type="checkbox" id="selAll" /> 全选</label>
+      <span class="muted">已选 <b id="selCount">0</b> 条</span>
+      <button class="primary sm" id="deepPage" style="margin-left:auto" title="不靠勾选，直接拿当前页面（类目页/店铺页/搜索页）的全部商品：先自动滚到底把懒加载商品全挂出来，再逐个进详情页抓详情图/SKU/描述/店铺；已抓过的自动跳过">一键抓本页全部+详情</button>
+      <button class="primary sm" id="deepFetch" disabled style="margin-left:8px">深度抓取选中</button>
+    </div>
+
+    <div class="row">
+      <ul class="list" id="list"></ul>
+    </div>
+
+    <div class="row">
+      <details class="adv" id="bulkDefaults">
+        <summary>导出 Excel·批量上传默认值（点开填）</summary>
+        <div class="fieldgrid">
+          <div class="fld full">
+            <span>模板 / 品类纵向（决定下方可选类目，来自后端 config/tk_templates/）</span>
+            <select id="tkTemplate"></select>
+          </div>
+          <div class="fld full">
+            <span>类目（必填，从所选纵向模板下拉选）</span>
+            <select id="tkCategory"></select>
+          </div>
+          <div class="fld"><span>品牌（官方下拉只有“无品牌”）</span><input type="text" id="tkBrand" value="无品牌" /></div>
+          <div class="fld"><span>零售价（留空默认 59.9，面板价优先于抓取价）</span><input type="number" id="tkPrice" step="0.01" placeholder="默认 59.9" /></div>
+          <div class="fld"><span>数量（库存，留空默认 999）</span><input type="number" id="tkQuantity" placeholder="默认 999" /></div>
+          <div class="fld"><span>包裹重量(g，留空默认 250)</span><input type="number" id="tkWeight" placeholder="默认 250" /></div>
+          <div class="fld"><span>包裹长度(cm，留空默认 30)</span><input type="number" id="tkLength" step="0.1" placeholder="默认 30" /></div>
+          <div class="fld"><span>包裹宽度(cm，留空默认 20)</span><input type="number" id="tkWidth" step="0.1" placeholder="默认 20" /></div>
+          <div class="fld"><span>包裹高度(cm，留空默认 2)</span><input type="number" id="tkHeight" step="0.1" placeholder="默认 2" /></div>
+          <div class="fld"><span>物流方式（选填）</span><input type="text" id="tkDelivery" placeholder="留空不填" /></div>
+          <div class="fld full"><span>尺码表图 URL（留空默认用男装T恤尺码表）</span><input type="text" id="tkSizeChart" placeholder="默认 mens-tshirt-size-chart.png" /></div>
+        </div>
+        <div class="label" style="margin-top:6px">点「导出选中·Excel」会调本地后端生成可直接上传的模板（图重传 OSS、保留 12 个工作表、类目带 ID 校验）；需先 `python run.py`。后端不可用时自动回退前端模板（图不重传）。</div>
+      </details>
+    </div>
+
+    <div class="row btns">
+      <button class="primary" id="upload">上传选中（未选则全部）</button>
+      <button class="secondary" id="exportJson">导出选中·JSON</button>
+      <button class="secondary" id="exportCsv">导出选中·CSV</button>
+      <button class="secondary" id="exportXlsx">导出选中·Excel</button>
+      <button class="secondary" id="clear">清空</button>
+    </div>
+    <div class="row"><div class="status" id="status"></div></div>
+    <div class="row"><div class="hint">流程：浏览搜索/类目/店铺页 → 直接点「一键抓本页全部+详情」（先自动滚到底把懒加载商品挂全，再分批进详情页抓详情图/SKU/描述/店铺，已抓过的自动跳过，关窗不会丢已完成部分，再点一次从断处继抓）→ 填上方“批量上传默认值”后点「导出选中·Excel」。类目页/店铺页内嵌数据只有封面图，详情图必须靠逐个进详情页这一步取。</div></div>
+  </div>
+  <script src="xlsx.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
