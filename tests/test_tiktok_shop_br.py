@@ -17,6 +17,7 @@ from app.tiktok_shop_br import (
     follow_http_until_app_scheme,
     load_latest,
     lookup_rate,
+    normalize_detail_row,
     normalize_keyword_row,
     normalize_product_url,
     parse_request,
@@ -110,6 +111,28 @@ def test_resolve_shop_id_from_id_link_and_short_link(monkeypatch):
         lambda url: "snssdk1180://ec/store?sellerId=7495123456789",
     )
     assert resolve_shop_id("https://vt.tiktok.com/ZSAb1/") == "7495123456789"
+
+
+def test_detail_cover_stays_the_main_image_ahead_of_gallery_and_desc():
+    product = normalize_detail_row({
+        "product_id": "1732417183133045601",
+        "product_name": "Capinha",
+        "real_price": 10,
+        "currency": "BRL",
+        "cover_url": "https://example.com/main.jpg",
+        "images": ["https://example.com/gallery-1.jpg", "https://example.com/main.jpg"],
+        "product_desc": [
+            {"type": "image", "image": {"url_list": ["https://example.com/desc.jpg"]}},
+            {"text": "Capa rígida"},
+        ],
+    }, product_url="https://www.tiktok.com/view/product/1732417183133045601", rate=1.21)
+    assert product["image_url"] == "https://example.com/main.jpg"
+    assert product["images"] == [
+        "https://example.com/main.jpg",
+        "https://example.com/gallery-1.jpg",
+        "https://example.com/desc.jpg",
+    ]
+    assert product["description"] == "Capa rígida"
 
 
 def test_keyword_cover_url_becomes_the_product_image():
@@ -389,7 +412,13 @@ def test_keyword_rows_can_be_enriched_with_detail_gallery():
     assert client.calls[1]["max_total_charge_usd"] == Decimal("0.0280")
     product = result["products"][0]
     assert product["source_kind"] == "keyword"
-    assert product["images"] == ["https://example.com/1.jpg", "https://example.com/2.jpg", "https://example.com/3.jpg"]
+    assert product["image_url"] == "https://example.com/cover.jpg"
+    assert product["images"][:4] == [
+        "https://example.com/cover.jpg",
+        "https://example.com/1.jpg",
+        "https://example.com/2.jpg",
+        "https://example.com/3.jpg",
+    ]
     assert product["description"] == "Capa rígida azul"
     assert product["skus"][0]["spec"] == "Azul"
     estimate = estimate_pull(_request(keywords=["capinha"], max_items=10, with_details=True))

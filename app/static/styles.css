@@ -99,8 +99,10 @@
 .shop-actions button:disabled{opacity:.45;cursor:not-allowed}
 .shop-check{display:flex;flex-direction:row;align-items:flex-start;gap:8px;color:var(--ink);font-weight:700;line-height:1.5}
 .shop-check input{width:auto;margin-top:3px}
-.shop-gallery{display:flex;flex-wrap:wrap;gap:4px;max-width:230px}
-.shop-gallery a{display:block}
+.shop-gallery{display:flex;flex-wrap:wrap;gap:4px;align-items:flex-end;max-width:280px}
+.shop-gallery a{display:block;position:relative}
+.shop-thumb.is-main{width:84px;height:84px}
+.shop-main span{position:absolute;left:3px;bottom:3px;background:rgba(0,0,0,.68);color:#fff;font-size:10px;font-weight:800;line-height:1.4;padding:0 4px;border-radius:3px}
 .shop-desc{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;color:var(--muted);font-size:12px;font-weight:500;line-height:1.45;margin-top:4px;max-width:420px}
 .cost-box{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;background:#fff;border:1px solid var(--line);padding:14px 16px;margin-top:16px}
 .cost-box span{display:block;color:var(--muted);font-size:12px;font-weight:700}

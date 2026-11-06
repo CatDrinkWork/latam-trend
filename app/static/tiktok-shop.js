@@ -123,8 +123,11 @@ function renderTable(products) {
       ? `<span class="shop-sub">R$ ${money(item.price_min_brl)} – ${money(item.price_max_brl)}</span>` : '';
     const cny = item.price_cny != null ? `¥ ${money(item.price_cny)}` : '—';
     const gallery = (item.images && item.images.length) ? item.images : (item.image_url ? [item.image_url] : []);
-    const img = gallery.length
-      ? `<div class="shop-gallery">${gallery.slice(0, 6).map(url => `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer"><img class="shop-thumb" src="${escapeHtml(url)}" alt="" loading="lazy" referrerpolicy="no-referrer"/></a>`).join('')}${gallery.length > 6 ? `<span class="shop-sub">+${gallery.length - 6}</span>` : ''}</div>`
+    const main = item.image_url || gallery[0] || '';
+    const rest = gallery.filter(url => url !== main);
+    const thumb = (url, mainShot) => `<a class="${mainShot ? 'shop-main' : ''}" href="${escapeHtml(url)}" target="_blank" rel="noreferrer"><img class="shop-thumb${mainShot ? ' is-main' : ''}" src="${escapeHtml(url)}" alt="" loading="lazy" referrerpolicy="no-referrer"/>${mainShot ? '<span>主图</span>' : ''}</a>`;
+    const img = main
+      ? `<div class="shop-gallery">${thumb(main, true)}${rest.slice(0, 5).map(url => thumb(url, false)).join('')}${rest.length > 5 ? `<span class="shop-sub">+${rest.length - 5}</span>` : ''}</div>`
       : '';
     const desc = item.description ? `<span class="shop-desc">${escapeHtml(item.description)}</span>` : '';
     const skuNote = (item.skus || []).length ? `<span class="shop-sub">SKU ${(item.skus || []).length} 款</span>` : '';

@@ -196,25 +196,69 @@ def _category_text(value: Any) -> str:
     return ""
 
 
-# 关键词搜索的主图在 cover_url，不在 images。店铺头像也叫 cover_url，但挂在 seller 里，不能当成商品图。
-_PRODUCT_IMAGE_KEYS = (
-    "images", "image", "cover", "cover_url", "product_cover", "product_image",
-    "image_url", "main_image", "primaryImage", "productImage", "thumbnail",
-)
+# 主图是封面 cover_url，不在 images 里。images 是轮播展示图，product_desc 里的是详情图。
+# seller.cover_url 是店铺头像，不能当成商品主图。
+_MAIN_IMAGE_KEYS = ("cover_url", "cover", "main_image", "primaryImage", "productImage", "image_url", "thumbnail")
+
+
+def _ordered_images(main: str, *groups: list[str]) -> list[str]:
+    ordered: list[str] = []
+    seen: set[str] = set()
+    if main:
+        ordered.append(main)
+        seen.add(main)
+    for group in groups:
+        for url in group or []:
+            if url and url not in seen:
+                seen.add(url)
+                ordered.append(url)
+    return ordered
+
+
+def _main_image(item: dict[str, Any]) -> str:
+    for key in _MAIN_IMAGE_KEYS:
+        urls = _urls_from(item.get(key))
+        if urls:
+            return urls[0]
+    image = item.get("image")
+    if isinstance(image, str):
+        urls = _urls_from(image)
+        if urls:
+            return urls[0]
+    return ""
+
+
+def _desc_images(value: Any, depth: int = 0) -> list[str]:
+    """详情描述块里的图。和轮播展示图、封面主图不是同一组。"""
+    if depth > 6 or value is None:
+        return []
+    found: list[str] = []
+    if isinstance(value, list):
+        for entry in value:
+            found.extend(_desc_images(entry, depth + 1))
+        return found
+    if not isinstance(value, dict):
+        return []
+    kind = str(value.get("type") or value.get("block_type") or "").lower()
+    if kind in {"image", "img", "pic"} or any(key in value for key in ("url_list", "image", "img")):
+        for key in ("image", "img", "url_list", "url", "src"):
+            if key in value:
+                found.extend(_urls_from(value.get(key)))
+    for entry in value.values():
+        if isinstance(entry, (dict, list)):
+            found.extend(_desc_images(entry, depth + 1))
+    return found
 
 
 def _product_images(item: dict[str, Any]) -> list[str]:
-    found: list[str] = []
-    for key in _PRODUCT_IMAGE_KEYS:
-        if item.get(key) not in (None, "", [], {}):
-            found.extend(_urls_from(item.get(key)))
-    unique: list[str] = []
-    seen: set[str] = set()
-    for url in found:
-        if url not in seen:
-            seen.add(url)
-            unique.append(url)
-    return unique
+    gallery = _urls_from(item.get("images"))
+    image = item.get("image")
+    if isinstance(image, list):
+        gallery.extend(_urls_from(image))
+    details = _desc_images(item.get("product_desc"))
+    details.extend(_desc_images(item.get("desc_blocks")))
+    details.extend(_desc_images(item.get("desc_info")))
+    return _ordered_images(_main_image(item), gallery, details)
 
 
 def _description_text(value: Any, depth: int = 0) -> str:
@@ -222,7 +266,10 @@ def _description_text(value: Any, depth: int = 0) -> str:
     if depth > 5 or value is None:
         return ""
     if isinstance(value, str):
-        return _clean_text(value)[:2000]
+        text = _clean_text(value)
+        if text.startswith("http") or text.startswith("//"):
+            return ""
+        return text[:2000]
     parts: list[str] = []
     if isinstance(value, list):
         for entry in value:
@@ -937,6 +984,15 @@ def _merge(rows: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> None:
                         continue
                     # 详情是补在列表行上的，保留原来的关键词/店铺来源，方便看出这条是从哪次搜索来的。
                     if key in {"source_kind", "source_actor", "source_query"} and current.get("source_kind") not in {"", "detail"} and product.get("source_kind") == "detail":
+                        continue
+                    if key == "images":
+                        # 列表行上的封面是主图。详情回来的 images 多半是展示图，不能把主图挤掉。
+                        main = str(current.get("image_url") or product.get("image_url") or "")
+                        current["images"] = _ordered_images(main, current.get("images") or [], value)
+                        if current["images"]:
+                            current["image_url"] = current["images"][0]
+                        continue
+                    if key == "image_url" and current.get("image_url"):
                         continue
                     current[key] = value
             continue
