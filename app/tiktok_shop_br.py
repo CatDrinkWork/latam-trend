@@ -854,6 +854,16 @@ def _call_summary(actor_id: str, run_input: dict[str, Any], result: dict[str, An
     }
 
 
+def _call_cap(budget: _Budget, estimate: Decimal) -> Decimal:
+    """这一次调用只允许花掉它自己的预估，不能动用整笔花费上限。
+
+    关键词 Actor 按实际写入数据集的条数收费。limit 设成 10 时，如果把 maxTotalChargeUsd
+    设成 1 美元，它会忽略条数、一直写到大约 66 条（(1 - 0.002) / 0.015）。
+    """
+    buffered = (estimate + Decimal("0.001")).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    return min(budget.remaining, buffered)
+
+
 def _guard_budget(budget: _Budget, start_fee: Decimal, label: str) -> str | None:
     floor = start_fee if start_fee > 0 else Decimal("0.0001")
     if budget.remaining < floor:
@@ -888,7 +898,7 @@ def _pull_store(client: Any, shop_ids: list[str], request: PullRequest, budget: 
     if blocked:
         return [], [], [blocked], []
     try:
-        result = call_actor(client, spec["actor"], run_input, budget.remaining, request.timeout_seconds)
+        result = call_actor(client, spec["actor"], run_input, _call_cap(budget, estimate), request.timeout_seconds)
     except (TikTokShopCallError, TimeoutError) as error:
         return [], [], [f"店铺拉取失败：{error}"], []
     budget.add(result["cost"], estimate)
@@ -929,7 +939,7 @@ def _pull_keyword(client: Any, keyword: str, request: PullRequest, budget: _Budg
             break
         run_input = {"country_code": "BR", "keyword": keyword, "limit": limit, "page": page}
         try:
-            result = call_actor(client, SEARCH_ACTOR, run_input, budget.remaining, request.timeout_seconds)
+            result = call_actor(client, SEARCH_ACTOR, run_input, _call_cap(budget, estimate), request.timeout_seconds)
         except (TikTokShopCallError, TimeoutError) as error:
             errors.append(f"关键词「{keyword}」第 {page} 页：{error}")
             break
@@ -970,7 +980,7 @@ def _pull_detail(client: Any, product_url: str, request: PullRequest, budget: _B
         return [], [], [f"{product_url}：{blocked}"], []
     run_input = {"url": product_url, "region": "BR"}
     try:
-        result = call_actor(client, DETAIL_ACTOR, run_input, budget.remaining, request.timeout_seconds)
+        result = call_actor(client, DETAIL_ACTOR, run_input, _call_cap(budget, estimate), request.timeout_seconds)
     except (TikTokShopCallError, TimeoutError) as error:
         return [], [], [f"商品详情 {product_url}：{error}"], []
     budget.add(result["cost"], estimate)

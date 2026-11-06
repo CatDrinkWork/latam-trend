@@ -173,7 +173,7 @@ def test_keyword_search_passes_cap_and_converts_brl(monkeypatch):
     call = client.calls[0]
     assert call["actor"] == SEARCH_ACTOR
     assert call["run_input"] == {"country_code": "BR", "keyword": "camisa", "limit": 10, "page": 1}
-    assert isinstance(call["max_total_charge_usd"], Decimal)
+    assert call["max_total_charge_usd"] == Decimal("0.1530")
     assert call["memory_mbytes"] == 1024
     assert result["count"] == 1
     product = result["products"][0]
@@ -202,8 +202,9 @@ def test_keyword_pages_stop_when_the_budget_cannot_cover_another_start():
     result = pull(_request(keywords=["camisa"], max_items=20, max_charge_usd="0.16"), client=client)
     assert len(client.calls) == 1
     assert client.calls[0]["run_input"]["page"] == 1
+    assert client.calls[0]["max_total_charge_usd"] == Decimal("0.1530")
     assert result["count"] == 10
-    assert any("不够" in error for error in result["errors"])
+    assert "花费上限" in " ".join(result["errors"] + result["notices"])
 
 
 def test_store_rows_drop_notices_and_keep_brl_prices():
