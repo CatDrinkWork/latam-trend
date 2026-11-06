@@ -97,6 +97,11 @@
 .shop-source-note{color:var(--muted);font-size:12px;line-height:1.5;font-weight:500}
 .shop-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:14px}
 .shop-actions button:disabled{opacity:.45;cursor:not-allowed}
+.shop-check{display:flex;flex-direction:row;align-items:flex-start;gap:8px;color:var(--ink);font-weight:700;line-height:1.5}
+.shop-check input{width:auto;margin-top:3px}
+.shop-gallery{display:flex;flex-wrap:wrap;gap:4px;max-width:230px}
+.shop-gallery a{display:block}
+.shop-desc{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;color:var(--muted);font-size:12px;font-weight:500;line-height:1.45;margin-top:4px;max-width:420px}
 .cost-box{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;background:#fff;border:1px solid var(--line);padding:14px 16px;margin-top:16px}
 .cost-box span{display:block;color:var(--muted);font-size:12px;font-weight:700}
 .cost-box strong{display:block;margin-top:4px;font-size:20px}

@@ -4,7 +4,7 @@
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>巴西 TikTok Shop 商品拉取</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261106-shop2"/>
+  <link rel="stylesheet" href="/static/styles.css?v=20261106-shop3"/>
 </head>
 <body class="shop-page">
 <main class="shell">
@@ -39,6 +39,7 @@
         <label>花费上限（美元）<input id="max-charge" type="number" min="0.01" max="100" step="0.01" value="1"/></label>
       </div>
       <p id="store-note" class="shop-source-note shop-span"></p>
+      <label class="shop-check shop-span"><input id="with-details" type="checkbox" checked/> 同时拉取详情和展示图。关键词和店铺列表通常只有一张封面；勾上后，最多再为上面的条数各请求一次详情（每个约 $0.027），补多张展示图、描述和 SKU。单次详情花费单独封顶。</label>
       <div class="shop-controls shop-span">
         <label>1 BRL 兑人民币<input id="fx-rate" type="number" min="0.01" max="100" step="0.0001" value="1.21"/></label>
         <label>汇率来源<span id="fx-source" class="shop-source-note">配置值</span></label>
@@ -80,6 +81,6 @@
     <p id="result-empty" class="shop-empty">还没有结果。填好条件后点「开始拉取」。</p>
   </section>
 </main>
-<script src="/static/tiktok-shop.js?v=20261106-shop2"></script>
+<script src="/static/tiktok-shop.js?v=20261106-shop3"></script>
 </body>
 </html>

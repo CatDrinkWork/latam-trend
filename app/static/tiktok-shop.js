@@ -58,7 +58,8 @@ function payload() {
     store_source: storeSource.value || 'lergassy',
     title_contains: titleContains.value,
     brl_cny_rate: Number(fxRate.value || 0),
-    max_charge_usd: Number(maxCharge.value || 0)
+    max_charge_usd: Number(maxCharge.value || 0),
+    with_details: Boolean(document.querySelector('#with-details')?.checked)
   };
 }
 
@@ -121,9 +122,12 @@ function renderTable(products) {
     const range = item.price_min_brl != null && item.price_max_brl != null && item.price_min_brl !== item.price_max_brl
       ? `<span class="shop-sub">R$ ${money(item.price_min_brl)} – ${money(item.price_max_brl)}</span>` : '';
     const cny = item.price_cny != null ? `¥ ${money(item.price_cny)}` : '—';
-    const img = item.image_url
-      ? `<img class="shop-thumb" src="${escapeHtml(item.image_url)}" alt="" loading="lazy" referrerpolicy="no-referrer"/>`
+    const gallery = (item.images && item.images.length) ? item.images : (item.image_url ? [item.image_url] : []);
+    const img = gallery.length
+      ? `<div class="shop-gallery">${gallery.slice(0, 6).map(url => `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer"><img class="shop-thumb" src="${escapeHtml(url)}" alt="" loading="lazy" referrerpolicy="no-referrer"/></a>`).join('')}${gallery.length > 6 ? `<span class="shop-sub">+${gallery.length - 6}</span>` : ''}</div>`
       : '';
+    const desc = item.description ? `<span class="shop-desc">${escapeHtml(item.description)}</span>` : '';
+    const skuNote = (item.skus || []).length ? `<span class="shop-sub">SKU ${(item.skus || []).length} 款</span>` : '';
     const shop = [item.seller_name, item.seller_id].filter(Boolean).join(' · ');
     const gmv = item.gmv_30d == null ? '—' : `${escapeHtml(item.gmv_currency || '')} ${money(item.gmv_30d)}`.trim();
     const title = item.url
@@ -131,7 +135,7 @@ function renderTable(products) {
       : escapeHtml(item.title || item.product_id || '未命名商品');
     return `<tr>
       <td>${img}</td>
-      <td><div class="shop-title">${title}</div><span class="shop-sub">${escapeHtml(item.product_id || '')}${item.source_query ? ` · ${escapeHtml(item.source_query)}` : ''}</span></td>
+      <td><div class="shop-title">${title}</div><span class="shop-sub">${escapeHtml(item.product_id || '')}${item.source_query ? ` · ${escapeHtml(item.source_query)}` : ''}</span>${skuNote}${desc}</td>
       <td>${escapeHtml(price)}${range}</td>
       <td>${escapeHtml(cny)}</td>
       <td>${cellCount(item.rating)}</td>
@@ -277,6 +281,7 @@ exportJson.addEventListener('click', () => {
   URL.revokeObjectURL(link.href);
 });
 
+document.querySelector('#with-details')?.addEventListener('change', scheduleEstimate);
 [shopInput, keywordInput, productInput, maxItems, titleContains, maxCharge, fxRate].forEach(element => {
   element.addEventListener('input', () => {
     if (element === fxRate) fxRate.dataset.touched = '1';

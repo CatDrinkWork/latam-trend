@@ -360,6 +360,43 @@ def test_csv_and_latest_file_round_trip(tmp_path, monkeypatch):
     assert "Camisa Brasil" in text
 
 
+def test_keyword_rows_can_be_enriched_with_detail_gallery():
+    client = FakeClient([
+        {"run": _run("search", 0.017), "items": [{
+            "product_id": "1732417183133045601",
+            "product_title": "Capinha",
+            "real_price": "19.90",
+            "currency": "BRL",
+            "cover_url": "https://example.com/cover.jpg",
+        }]},
+        {"run": _run("detail", 0.027), "items": [{
+            "product_id": "1732417183133045601",
+            "product_name": "Capinha MagSafe",
+            "real_price": 19.9,
+            "currency": "BRL",
+            "images": ["https://example.com/1.jpg", "https://example.com/2.jpg", "https://example.com/3.jpg"],
+            "product_desc": [{"text": "Capa rígida azul"}],
+            "skus": [{"spec": "Azul", "real_price": 19.9, "stock": 4}],
+            "labels": {"rating": "4.9"},
+        }]},
+    ])
+    result = pull(_request(keywords=["capinha"], max_items=10, with_details=True), client=client)
+    assert [call["actor"] for call in client.calls] == [SEARCH_ACTOR, DETAIL_ACTOR]
+    assert client.calls[1]["run_input"] == {
+        "url": "https://www.tiktok.com/view/product/1732417183133045601",
+        "region": "BR",
+    }
+    assert client.calls[1]["max_total_charge_usd"] == Decimal("0.0280")
+    product = result["products"][0]
+    assert product["source_kind"] == "keyword"
+    assert product["images"] == ["https://example.com/1.jpg", "https://example.com/2.jpg", "https://example.com/3.jpg"]
+    assert product["description"] == "Capa rígida azul"
+    assert product["skus"][0]["spec"] == "Azul"
+    estimate = estimate_pull(_request(keywords=["capinha"], max_items=10, with_details=True))
+    assert estimate["estimate_usd"] == 0.422
+    assert any("展示图" in line["label"] for line in estimate["lines"])
+
+
 def test_shop_page_is_linked_and_speaks_chinese():
     root = Path(__file__).parents[1]
     index = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
@@ -369,6 +406,7 @@ def test_shop_page_is_linked_and_speaks_chinese():
     assert "巴西店品" in index
     assert "立即研究" in index
     assert "导出 CSV" in page
+    assert "展示图" in page
     assert "APIFY_TOKEN" in page
     assert "/api/tiktok-shop/pull" in script
     assert "/api/tiktok-shop/export.csv" in script

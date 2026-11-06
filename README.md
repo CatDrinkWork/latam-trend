@@ -96,6 +96,7 @@ BRL_CNY_RATE=1.21
 - 店铺：数字 seller ID、TikTok 店铺链接，或 `https://vt.tiktok.com/XXXX/` 这类短链。短链的 HTTP 跳转会落到 `snssdk1180://ec/store?sellerId=<id>`，程序只解析这个地址里的 `sellerId`，不会再请求 App scheme。
 - 关键词：巴西站搜索。每页最多 10 条，需要更多时按 `page` 自动翻页。这个接口经常夹带不相关热销，可以填「标题需包含」把标题里没有这个词的结果滤掉（滤掉的行仍会计费）。
 - 单个商品：商品链接或商品 ID。`shop.tiktok.com/.../pdp/...` 会先抽出数字 ID，再转成详情接口唯一接受的 `https://www.tiktok.com/view/product/<id>`。
+- 「同时拉取详情和展示图」会在关键词或店铺列表之外，再为最多 N 个商品各请求一次详情。列表接口通常只有一张封面；展示图、描述和 SKU 来自详情接口，每个大约 $0.027，并且单次花费单独封顶。
 
 点拉取之前会按 Apify 免费档标价显示预估花费；跑完后如果 Actor 返回了 `usageTotalUsd`，页面显示实际花费。结果在表格里，可导出 CSV（也保留最近一次结果在 `data/tiktok-shop/latest.json`）。
 

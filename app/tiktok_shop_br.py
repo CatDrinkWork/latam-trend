@@ -48,7 +48,7 @@ _PRODUCT_PAGE_RE = re.compile(r"/product/|/pdp/", re.I)
 CSV_HEADERS = [
     "商品ID", "标题", "链接", "价格BRL", "最低价BRL", "最高价BRL", "价格人民币", "汇率",
     "标价币种", "标价原值", "评分", "评论数", "销量", "近30天销量", "近30天GMV", "GMV币种",
-    "店铺ID", "店铺名", "类目", "主图", "SKU", "来源", "Actor", "查询词",
+    "店铺ID", "店铺名", "类目", "主图", "展示图", "描述", "SKU", "来源", "Actor", "查询词",
 ]
 
 
@@ -120,6 +120,13 @@ class PullRequest:
     rate_source: str
     max_charge_usd: Decimal
     timeout_seconds: int
+    with_details: bool = False
+
+
+def _flag(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def _lines(value: Any) -> list[str]:
@@ -210,6 +217,40 @@ def _product_images(item: dict[str, Any]) -> list[str]:
     return unique
 
 
+def _description_text(value: Any, depth: int = 0) -> str:
+    """详情接口的 product_desc 可能是字符串，也可能是图文块数组。"""
+    if depth > 5 or value is None:
+        return ""
+    if isinstance(value, str):
+        return _clean_text(value)[:2000]
+    parts: list[str] = []
+    if isinstance(value, list):
+        for entry in value:
+            text = _description_text(entry, depth + 1)
+            if text:
+                parts.append(text)
+    elif isinstance(value, dict):
+        for key in ("text", "content", "description", "plain_text", "desc"):
+            if isinstance(value.get(key), str):
+                text = _clean_text(value[key])
+                if text:
+                    parts.append(text)
+        for key, entry in value.items():
+            if key in {"text", "content", "description", "plain_text", "desc"}:
+                continue
+            if isinstance(entry, (dict, list)):
+                text = _description_text(entry, depth + 1)
+                if text:
+                    parts.append(text)
+    unique: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        if part not in seen:
+            seen.add(part)
+            unique.append(part)
+    return "\n".join(unique)[:2000]
+
+
 def _urls_from(value: Any) -> list[str]:
     found: list[str] = []
     if isinstance(value, str):
@@ -294,6 +335,7 @@ def _blank_product() -> dict[str, Any]:
         "category": "",
         "image_url": "",
         "images": [],
+        "description": "",
         "skus": [],
         "source_kind": "",
         "source_actor": "",
@@ -385,6 +427,7 @@ def normalize_detail_row(item: dict[str, Any], *, product_url: str, rate: float)
     images = _product_images(item)
     product["images"] = images
     product["image_url"] = images[0] if images else ""
+    product["description"] = _description_text(item.get("product_desc") if item.get("product_desc") not in (None, "") else item.get("description") or item.get("desc"))
     product["skus"] = _normalize_skus(item.get("skus"))
     product["source_kind"] = "detail"
     product["source_actor"] = DETAIL_ACTOR
@@ -619,6 +662,7 @@ def parse_request(payload: dict[str, Any] | None) -> PullRequest:
         rate_source=rate_source,
         max_charge_usd=cap.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP),
         timeout_seconds=timeout,
+        with_details=_flag(payload.get("with_details")),
     )
 
 
@@ -706,6 +750,14 @@ def estimate_pull(request: PullRequest) -> dict[str, Any]:
         if request.title_contains:
             detail += "。标题过滤仍会为未命中的结果付费，页数可能比这里多，花费上限会拦住超出的部分"
         lines.append({"label": f"关键词 · {len(request.keywords)} 个", "usd": _usd(usd), "detail": detail})
+    if request.with_details and (request.keywords or request.shops):
+        usd = (DETAIL_START + DETAIL_PER) * request.max_items
+        total += usd
+        lines.append({
+            "label": f"详情和展示图 · 最多 {request.max_items} 个",
+            "usd": _usd(usd),
+            "detail": "列表里的商品再各调一次详情接口，补多张展示图、描述和 SKU。按实际拉到的数量计费，每个约 $0.027，单次花费另有封顶。",
+        })
     if request.products:
         usd = (DETAIL_START + DETAIL_PER) * len(request.products)
         total += usd
@@ -883,6 +935,9 @@ def _merge(rows: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> None:
                 if value not in (None, "", [], {}):
                     if key == "source_kind" and current.get("source_kind") == "detail" and value != "detail":
                         continue
+                    # 详情是补在列表行上的，保留原来的关键词/店铺来源，方便看出这条是从哪次搜索来的。
+                    if key in {"source_kind", "source_actor", "source_query"} and current.get("source_kind") not in {"", "detail"} and product.get("source_kind") == "detail":
+                        continue
                     current[key] = value
             continue
         rows.append(product)
@@ -998,6 +1053,43 @@ def _pull_detail(client: Any, product_url: str, request: PullRequest, budget: _B
     return products, notices, errors, calls
 
 
+def _enrich_with_details(client: Any, products: list[dict[str, Any]], request: PullRequest, budget: _Budget, already_urls: set[str]) -> tuple[list[str], list[str], list[dict[str, Any]]]:
+    """列表接口只有封面。再按商品 ID 调详情，补展示图、描述和 SKU，最多 max_items 个。"""
+    already_ids = set()
+    for url in already_urls:
+        try:
+            already_ids.add(extract_product_id(url))
+        except ValueError:
+            continue
+    targets: list[str] = []
+    seen: set[str] = set()
+    for product in products:
+        product_id = str(product.get("product_id") or "")
+        if not re.fullmatch(r"\d{6,}", product_id) or product_id in seen or product_id in already_ids:
+            continue
+        seen.add(product_id)
+        targets.append(product_id)
+        if len(targets) >= request.max_items:
+            break
+    notices: list[str] = []
+    errors: list[str] = []
+    calls: list[dict[str, Any]] = []
+    enriched = 0
+    for product_id in targets:
+        rows, notes, fails, made = _pull_detail(client, CANONICAL_PRODUCT_URL.format(product_id=product_id), request, budget)
+        _merge(products, rows)
+        notices.extend(notes)
+        errors.extend(fails)
+        calls.extend(made)
+        if rows and (rows[0].get("images") or rows[0].get("description")):
+            enriched += 1
+        if fails and any("花费上限" in fail or "不够" in fail for fail in fails):
+            break
+    if targets:
+        notices.append(f"已为 {enriched}/{len(targets)} 个商品请求详情和展示图。关键词/店铺列表本身通常只有封面。")
+    return notices, errors, calls
+
+
 def pull(request: PullRequest, *, client: Any = None) -> dict[str, Any]:
     shop_ids, shop_errors = resolve_shops(request.shops)
     product_urls, product_errors = normalize_product_urls(request.products)
@@ -1025,6 +1117,11 @@ def pull(request: PullRequest, *, client: Any = None) -> dict[str, Any]:
     for product_url in product_urls:
         rows, notes, fails, made = _pull_detail(client, product_url, request, budget)
         _merge(products, rows)
+        notices.extend(notes)
+        errors.extend(fails)
+        calls.extend(made)
+    if request.with_details:
+        notes, fails, made = _enrich_with_details(client, products, request, budget, set(product_urls))
         notices.extend(notes)
         errors.extend(fails)
         calls.extend(made)
@@ -1086,6 +1183,8 @@ def products_to_csv(products: list[dict[str, Any]]) -> bytes:
             _csv_cell(product.get("seller_name")),
             _csv_cell(product.get("category")),
             _csv_cell(product.get("image_url")),
+            " | ".join(product.get("images") or []),
+            _csv_cell(product.get("description")),
             _sku_brief(product.get("skus") or []),
             kind_labels.get(product.get("source_kind") or "", product.get("source_kind") or ""),
             _csv_cell(product.get("source_actor")),
