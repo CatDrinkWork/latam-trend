@@ -76,6 +76,40 @@ Windows 也可直接双击 启动看板.bat。
 Instagram、TikTok 和销售平台只允许通过授权接口、第三方合规服务或人工导入接入，不包含绕过登录、验证码或平台风控的抓取代码。
 公开页面采集也不使用密码、Cookie、验证码或后台地址；页面需要登录、动态渲染失败或拒绝访问时，来源会显示失败，不会把缺失指标当成 0。
 
+## 巴西 TikTok Shop 商品拉取
+
+看板右上角「巴西店品」，或直接打开 http://127.0.0.1:8000/tiktok-shop 。
+
+在 `.env` 里配置下面几项。密钥只放在本机，不要写进代码，也不要提交到仓库：
+
+```env
+SENDYX_API_KEY=
+SENDYX_MAX_CREDITS=5
+SENDYX_CREDIT_BRL=0.60
+TIKTOK_SHOP_TIMEOUT_SECONDS=60
+BRL_CNY_RATE=1.21
+```
+
+`SENDYX_API_KEY` 是 [Sendyx Data API](https://developers.sendyx.com/docs/en) 的密钥，请求头使用 `Authorization: Bearer <SENDYX_API_KEY>`。`SENDYX_MAX_CREDITS` 是这一次拉取的积分上限。`SENDYX_CREDIT_BRL` 只用来把积分估成雷亚尔（默认 1 积分约 R$0.60，套餐不同就改这个数）。`BRL_CNY_RATE` 是商品价格的雷亚尔兑人民币。
+
+这是 Sendyx 商品目录，`meta.dataUpTo` 大约比 TikTok 站内晚一天，不是站内实时搜索。`search` 只匹配商品名里的一段文字，覆盖不到的词（例如 `capinha`）会是 HTTP 200 且 `pagination.total=0`。店铺接口只含该时间窗里卖出过的商品；默认 30 天为 0 时会再查 90 天。短链解析出的 `sellerId` 必须原样当作店铺 ID，它和商品上的 `shop.id` 可能不同。测试密钥 `sdx_test_` 只有 24 个虚构商品，真实词和真实店铺都会是 0 条，且不扣积分。花费上限按积分计，低于 0.10 不会发请求。`GET /v1/account/usage` 免费，用来看剩余积分。
+
+每次列表或详情 **0.10 积分**（1 积分 = 10 次，约 R$0.06/次，以套餐为准）：
+
+- 关键词 `GET /v1/products?region=BR&search=…`：`page` 从 1 到 50，`pageSize` 固定 10。拉到条数上限、最后一页或积分上限就停。
+- 店铺 `GET /v1/shops/{id}/products?region=BR`：同样每页 10 条。填数字店铺 ID，或能解析出 `sellerId` 的短链。只返回该时间窗里有销量的商品。
+- 详情 `GET /v1/products/{id}?region=BR`：补价格区间、评价和销量。封面通常仍是一张，没有长描述。整表补详情默认关闭；主图旁边的「拉取详情」只请求这一条。
+
+`minPrice` / `maxPrice` 按分换成雷亚尔，再按汇率显示人民币。
+
+页面上可以填：
+
+- 店铺：数字店铺 ID，或 `https://vt.tiktok.com/XXXX/` 这类短链。短链只解析 `sellerId`，再当作 Sendyx 的店铺 ID。
+- 关键词：巴西站商品名片段。可以填「标题需包含」，过滤发生在本地。
+- 单个商品：商品链接或商品 ID，会请求 `GET /v1/products/{id}`。
+
+点拉取之前，页面按上面的单价显示预估花费。结果在表格里，可导出 CSV，最近一次也写在 `data/tiktok-shop/latest.json`。
+
 ## 输出目录
 
 - data/reports：日报 JSON。

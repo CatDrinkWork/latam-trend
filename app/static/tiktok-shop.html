@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>巴西 TikTok Shop 商品拉取</title>
+  <link rel="stylesheet" href="/static/styles.css?v=20261107-detail"/>
+</head>
+<body class="shop-page">
+<main class="shell">
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">巴西市场 · Sendyx</p>
+      <h1>TikTok Shop 商品拉取</h1>
+      <p class="muted">按店铺、关键词或单个商品拉取巴西站数据。价格同时显示雷亚尔和人民币。密钥只从本机 .env 的 SENDYX_API_KEY 读取。</p>
+    </div>
+    <div class="actions"><a class="text-link" href="/">返回日报</a></div>
+  </header>
+
+  <div id="token-banner" class="shop-banner" hidden></div>
+
+  <section class="collector-panel">
+    <div class="source-heading">
+      <div>
+        <p class="eyebrow">拉取条件</p>
+        <h2>店铺、关键词、商品</h2>
+      </div>
+      <span class="generated-at">每行一个，也可逗号分隔</span>
+    </div>
+    <p class="collector-note">这是 Sendyx 商品目录，大约比 TikTok 站内晚一天，不是站内实时搜索。关键词的 search 只匹配目录商品名里的一段文字，capinha 搜不到可以换 capa 或 capa iphone。店铺只返回所选时间窗里卖出过的商品；30 天为 0 时会自动再查 90 天。短链解析出的 sellerId 和商品上的 shop.id 可能不是同一个数。测试密钥只有 24 个虚构商品，真实词和真实店铺都会是 0 条。花费上限按积分计，至少 0.10。</p>
+    <div class="shop-form">
+      <label>店铺 ID / 链接<textarea id="shop-input" placeholder="7495…&#10;https://vt.tiktok.com/XXXX/"></textarea></label>
+      <label>巴西站关键词<textarea id="keyword-input" placeholder="capa&#10;capa iphone"></textarea></label>
+      <label class="shop-span">单个商品（可选，商品链接或商品 ID）<textarea id="product-input" placeholder="https://shop.tiktok.com/br/pdp/1732… 或直接填商品 ID"></textarea></label>
+      <div class="shop-controls shop-span">
+        <label>每个来源最多条数<input id="max-items" type="number" min="1" max="500" value="10"/></label>
+        <label>数据源<select id="store-source"></select></label>
+        <label>关键词排序<select id="sort-by"><option value="revenue">按收入</option><option value="sales">按销量</option><option value="revenue30d">按 30 天收入</option><option value="sales30d">按 30 天销量</option></select></label>
+        <label>店铺时间窗<select id="shop-window"><option value="7">近 7 天</option><option value="30" selected>近 30 天</option><option value="90">近 90 天</option></select></label>
+        <label>标题需包含（可选）<input id="title-contains" type="text" placeholder="只保留标题里有这个词的关键词结果" autocomplete="off"/></label>
+        <label>花费上限（积分）<input id="max-charge" type="number" min="0.1" max="100" step="0.1" value="5"/></label>
+      </div>
+      <p id="store-note" class="shop-source-note shop-span"></p>
+      <label class="shop-check shop-span"><input id="with-details" type="checkbox"/> 整表再拉详情（默认关闭）。每个再花 0.10 积分。想省积分就保持关闭，在主图旁边对单条点「拉取详情」（同样 0.10 积分）。详情通常补价格区间和评价，封面多半仍是一张，没有长描述。</label>
+      <div class="shop-controls shop-span">
+        <label>1 BRL 兑人民币<input id="fx-rate" type="number" min="0.01" max="100" step="0.0001" value="1.21"/></label>
+        <label>汇率来源<span id="fx-source" class="shop-source-note">配置值</span></label>
+      </div>
+    </div>
+    <div class="shop-actions">
+      <button id="refresh-rate" class="secondary" type="button">读取实时汇率</button>
+      <button id="run-pull" class="primary" type="button">开始拉取</button>
+      <button id="export-csv" class="secondary" type="button" disabled>导出 CSV</button>
+      <button id="export-json" class="secondary" type="button" disabled>导出 JSON</button>
+      <span id="run-message" class="muted"></span>
+    </div>
+    <div class="cost-box">
+      <div><span>预估花费</span><strong id="estimate-value">0.00 积分</strong></div>
+      <div><span>实际花费</span><strong id="actual-value">—</strong></div>
+      <div><span>花费上限（积分）</span><strong id="cap-value">5.00 积分</strong></div>
+      <div><span>汇率</span><strong id="rate-value">1.21</strong></div>
+    </div>
+    <ul id="estimate-lines" class="cost-lines"></ul>
+    <p id="estimate-note" class="collector-note"></p>
+  </section>
+
+  <section class="feed-section">
+    <div class="section-heading">
+      <div><p class="eyebrow">归一化结果</p><h2>商品表</h2></div>
+      <span id="result-count"></span>
+    </div>
+    <div id="result-messages" class="shop-messages"></div>
+    <div class="shop-table-wrap">
+      <table class="shop-table">
+        <thead>
+          <tr>
+            <th>图</th><th>商品</th><th>价格 (BRL)</th><th>人民币</th><th>评分</th><th>评论</th><th>销量</th><th>30 天销量</th><th>30 天 GMV</th><th>店铺</th><th>来源</th>
+          </tr>
+        </thead>
+        <tbody id="result-body"></tbody>
+      </table>
+    </div>
+    <p id="result-empty" class="shop-empty">还没有结果。填好条件后点「开始拉取」。若拉取后仍是 0 条，上方会写出 HTTP 状态、pagination.total、店铺 ID 和密钥环境。</p>
+  </section>
+</main>
+<script src="/static/tiktok-shop.js?v=20261107-empty"></script>
+</body>
+</html>

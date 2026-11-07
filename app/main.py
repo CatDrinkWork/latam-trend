@@ -15,6 +15,7 @@ from .scheduler import start_scheduler
 from .settings import settings
 from .sources import MARKET_DEFAULTS, load_manual_imports, load_source_config, normalize_market, public_marketplace_config, public_page_config, save_public_marketplace_config, save_public_page_config
 from .storage import Storage
+from .tiktok_shop_br import TikTokShopCallError, TikTokShopConfigError, account_usage, enrich_saved_product, estimate_pull, load_latest, parse_request, products_to_csv, public_config, pull as pull_tiktok_shop, save_latest
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -67,6 +68,10 @@ def _tk_resolve_path(label: str):
 @app.get("/", include_in_schema=False)
 def index():
     return FileResponse(Path(__file__).parent / "static" / "index.html")
+
+@app.get("/tiktok-shop", include_in_schema=False)
+def tiktok_shop_page():
+    return FileResponse(Path(__file__).parent / "static" / "tiktok-shop.html")
 
 @app.get("/api/health")
 def health():
@@ -389,3 +394,71 @@ def latest_report():
 @app.post("/api/research/run")
 def run_now(offline: bool = False, market: str = "MX"):
     return run_research(offline=offline, market=normalize_market(market), persist=not offline).to_dict()
+
+@app.get("/api/tiktok-shop/usage")
+def tiktok_shop_usage():
+    try:
+        return account_usage()
+    except TikTokShopConfigError:
+        return {"configured": False, "credits_remaining": None, "environment": ""}
+    except TikTokShopCallError as error:
+        return {"configured": True, "credits_remaining": None, "environment": "", "error": str(error)}
+
+@app.get("/api/tiktok-shop/config")
+def tiktok_shop_config(live_rate: bool = False):
+    return public_config(live_rate=live_rate)
+
+@app.get("/api/tiktok-shop/latest")
+def tiktok_shop_latest():
+    latest = load_latest()
+    if not latest:
+        raise HTTPException(status_code=404, detail="还没有拉取结果")
+    return latest
+
+@app.post("/api/tiktok-shop/estimate")
+def tiktok_shop_estimate(payload: dict[str, Any]):
+    try:
+        return estimate_pull(parse_request(payload))
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+@app.post("/api/tiktok-shop/pull")
+def tiktok_shop_pull(payload: dict[str, Any]):
+    try:
+        result = pull_tiktok_shop(parse_request(payload))
+    except TikTokShopConfigError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=f"拉取失败：{error.__class__.__name__}: {str(error)[:240]}") from error
+    try:
+        save_latest(result)
+    except OSError as error:
+        result.setdefault("notices", []).append(f"结果已返回，但没能写到本机：{error}")
+    return result
+
+@app.post("/api/tiktok-shop/detail")
+def tiktok_shop_detail(payload: dict[str, Any]):
+    try:
+        return enrich_saved_product(payload)
+    except TikTokShopConfigError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except TikTokShopCallError as error:
+        status = 402 if ("402" in str(error) or "余额不足" in str(error)) else 400
+        raise HTTPException(status_code=status, detail=str(error)) from error
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=f"拉取详情失败：{error.__class__.__name__}: {str(error)[:240]}") from error
+
+@app.get("/api/tiktok-shop/export.csv")
+def tiktok_shop_export():
+    latest = load_latest()
+    if not latest:
+        raise HTTPException(status_code=404, detail="还没有拉取结果")
+    return Response(
+        content=products_to_csv(latest.get("products") or []),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="tiktok-shop-br.csv"'},
+    )

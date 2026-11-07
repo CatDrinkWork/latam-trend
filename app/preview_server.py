@@ -11,6 +11,7 @@ from .netinfo import access_lines
 from .research import run_research
 from .settings import settings
 from .sources import MARKET_DEFAULTS, load_source_config, normalize_market, public_marketplace_config, public_page_config, save_public_marketplace_config, save_public_page_config
+from .tiktok_shop_br import TikTokShopCallError, TikTokShopConfigError, account_usage, enrich_saved_product, estimate_pull, load_latest, parse_request, products_to_csv, public_config, pull as pull_tiktok_shop, save_latest
 from .storage import Storage
 
 ROOT = Path(__file__).parent
@@ -49,6 +50,32 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(settings.artwork_png_dir / Path(parsed.path.removeprefix("/artwork-png/")).name, "image/png")
         if parsed.path.startswith("/ai-artwork/"):
             return self._file(settings.ai_artwork_dir / Path(parsed.path.removeprefix("/ai-artwork/")).name, "image/png")
+        if parsed.path == "/tiktok-shop":
+            return self._file(ROOT / "static" / "tiktok-shop.html", "text/html; charset=utf-8")
+        if parsed.path == "/api/tiktok-shop/usage":
+            try:
+                payload = account_usage()
+            except TikTokShopCallError as error:
+                payload = {"configured": True, "credits_remaining": None, "error": str(error)}
+            return self._send(200, json.dumps(payload, ensure_ascii=False))
+        if parsed.path == "/api/tiktok-shop/config":
+            live = parse_qs(parsed.query).get("live_rate", ["false"])[0].lower() in {"1", "true", "yes"}
+            return self._send(200, json.dumps(public_config(live_rate=live), ensure_ascii=False))
+        if parsed.path == "/api/tiktok-shop/latest":
+            latest = load_latest()
+            return self._send(200 if latest else 404, json.dumps(latest or {"detail": "还没有拉取结果"}, ensure_ascii=False))
+        if parsed.path == "/api/tiktok-shop/export.csv":
+            latest = load_latest()
+            if not latest:
+                return self._send(404, json.dumps({"detail": "还没有拉取结果"}, ensure_ascii=False))
+            content = products_to_csv(latest.get("products") or [])
+            self.send_response(200)
+            self.send_header("Content-Type", "text/csv; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="tiktok-shop-br.csv"')
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+            return
         if parsed.path == "/" or parsed.path.startswith("/static/"):
             relative = "index.html" if parsed.path == "/" else parsed.path.removeprefix("/static/")
             content_type = "text/html; charset=utf-8" if relative.endswith(".html") else "text/css; charset=utf-8" if relative.endswith(".css") else "application/javascript; charset=utf-8"
@@ -119,6 +146,35 @@ class Handler(BaseHTTPRequestHandler):
             except (AIImageError, TypeError, ValueError, json.JSONDecodeError) as error:
                 return self._send(400, json.dumps({"detail": str(error)}, ensure_ascii=False))
             return self._send(200, json.dumps({**result, "message": "已生成或复用该热点的 3 张原创二创预览"}, ensure_ascii=False))
+        if parsed.path == "/api/tiktok-shop/detail":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                result = enrich_saved_product(payload)
+            except (TikTokShopConfigError, TikTokShopCallError, TypeError, ValueError, json.JSONDecodeError) as error:
+                status = 402 if isinstance(error, TikTokShopCallError) and ("402" in str(error) or "余额不足" in str(error)) else 400
+                return self._send(status, json.dumps({"detail": str(error)}, ensure_ascii=False))
+            except Exception as error:
+                return self._send(500, json.dumps({"detail": f"拉取详情失败：{error.__class__.__name__}: {str(error)[:240]}"}, ensure_ascii=False))
+            return self._send(200, json.dumps(result, ensure_ascii=False))
+        if parsed.path in {"/api/tiktok-shop/estimate", "/api/tiktok-shop/pull"}:
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                request = parse_request(payload)
+                if parsed.path.endswith("/estimate"):
+                    result = estimate_pull(request)
+                else:
+                    result = pull_tiktok_shop(request)
+                    try:
+                        save_latest(result)
+                    except OSError as error:
+                        result.setdefault("notices", []).append(f"结果已返回，但没能写到本机：{error}")
+            except (TikTokShopConfigError, TypeError, ValueError, json.JSONDecodeError) as error:
+                return self._send(400, json.dumps({"detail": str(error)}, ensure_ascii=False))
+            except Exception as error:
+                return self._send(500, json.dumps({"detail": f"拉取失败：{error.__class__.__name__}: {str(error)[:240]}"}, ensure_ascii=False))
+            return self._send(200, json.dumps(result, ensure_ascii=False))
         if parsed.path != "/api/research/run":
             return self._send(404, "Not Found", "text/plain; charset=utf-8")
         offline = parse_qs(parsed.query).get("offline", ["false"])[0].lower() == "true"

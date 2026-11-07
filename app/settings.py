@@ -68,6 +68,16 @@ class Settings:
     ai_image_timeout_seconds: int = int(os.getenv("AI_IMAGE_TIMEOUT_SECONDS", "180"))
     ai_artwork_dir: Path = ROOT / os.getenv("AI_ARTWORK_DIR", "data/ai-artwork")
     request_timeout_seconds: int = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "20"))
+    # 巴西 TikTok Shop 走 Sendyx。密钥只从环境读取，禁止写进代码或提交到仓库。
+    sendyx_api_key: str = os.getenv("SENDYX_API_KEY", "").strip()
+    sendyx_base_url: str = os.getenv("SENDYX_BASE_URL", "https://developers.sendyx.com").rstrip("/")
+    # 套餐价不同。文档只按积分计费（每次 0.10）。这里用 1 积分约 R$0.60 做页面上的约数，可改。
+    sendyx_credit_brl: float = float(os.getenv("SENDYX_CREDIT_BRL", "0.60"))
+    tiktok_shop_max_credits: float = float(os.getenv("SENDYX_MAX_CREDITS") or os.getenv("TIKTOK_SHOP_MAX_CHARGE_USD") or "5")
+    tiktok_shop_timeout_seconds: int = int(os.getenv("TIKTOK_SHOP_TIMEOUT_SECONDS") or "60")
+    # 2026-11 前后雷亚尔兑人民币大约 1.21；页面可改，也可临时拉一次公开汇率。
+    brl_cny_rate: float = float(os.getenv("BRL_CNY_RATE", "1.21"))
+    tiktok_shop_dir: Path = ROOT / "data" / "tiktok-shop"
     use_system_proxy: bool = os.getenv("USE_SYSTEM_PROXY", "false").strip().lower() in {"1", "true", "yes", "on"}
     outbound_proxy: str = os.getenv("OUTBOUND_PROXY", "").strip()
     # 仅在本机代理替换 HTTPS 证书且本机已确认代理可信时启用。
@@ -82,3 +92,4 @@ settings.ai_artwork_dir.mkdir(parents=True, exist_ok=True)
 settings.inbox_dir.mkdir(parents=True, exist_ok=True)
 settings.public_pages_dir.mkdir(parents=True, exist_ok=True)
 settings.marketplace_pages_dir.mkdir(parents=True, exist_ok=True)
+settings.tiktok_shop_dir.mkdir(parents=True, exist_ok=True)
