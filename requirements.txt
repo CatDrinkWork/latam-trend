@@ -8,4 +8,3 @@ pytest==8.3.5
 cairosvg>=2.7,<3
 Pillow>=10,<13
 openpyxl>=3.1,<4
-apify-client>=3.4.0,<4

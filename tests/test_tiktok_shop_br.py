@@ -2,17 +2,20 @@ import json
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
 from app.settings import settings
 from app.tiktok_shop_br import (
-    DETAIL_ACTOR,
-    SEARCH_ACTOR,
+    DETAIL_COST,
+    DETAIL_OP,
+    SEARCH_COST,
+    SEARCH_OP,
+    SHOP_OP,
+    SHOP_PAGE_COST,
     TikTokShopCallError,
     TikTokShopConfigError,
-    call_actor,
+    anyapi_store_url,
     estimate_pull,
     follow_http_until_app_scheme,
     load_latest,
@@ -29,57 +32,17 @@ from app.tiktok_shop_br import (
 )
 
 
-def _run(dataset_id, cost, status="SUCCEEDED", message=""):
-    return SimpleNamespace(
-        id=f"run-{dataset_id}",
-        status=status,
-        status_message=message,
-        default_dataset_id=dataset_id,
-        usage_total_usd=cost,
-    )
-
-
-class FakeClient:
-    def __init__(self, specs):
-        self.specs = list(specs)
+class FakePoster:
+    def __init__(self, responses):
+        self.responses = list(responses)
         self.calls = []
-        self.aborted = []
-        self._current = None
 
-    def actor(self, actor_id):
-        parent = self
-
-        class Actor:
-            def call(self, **kwargs):
-                parent.calls.append({"actor": actor_id, **kwargs})
-                spec = parent.specs.pop(0)
-                parent._current = spec
-                if spec.get("raise"):
-                    raise spec["raise"]
-                return spec["run"]
-
-        return Actor()
-
-    def dataset(self, _dataset_id):
-        items = self._current.get("items", [])
-
-        class Dataset:
-            def list_items(self):
-                return SimpleNamespace(items=items)
-
-        return Dataset()
-
-    def run(self, run_id):
-        parent = self
-
-        class RunApi:
-            def abort(self):
-                parent.aborted.append(run_id)
-
-            def get(self):
-                return parent._current["run"]
-
-        return RunApi()
+    def __call__(self, path, body, timeout):
+        self.calls.append({"path": path, "body": body, "timeout": timeout})
+        spec = self.responses.pop(0)
+        if isinstance(spec, Exception):
+            raise spec
+        return spec
 
 
 def _request(**payload):
@@ -111,6 +74,16 @@ def test_resolve_shop_id_from_id_link_and_short_link(monkeypatch):
         lambda url: "snssdk1180://ec/store?sellerId=7495123456789",
     )
     assert resolve_shop_id("https://vt.tiktok.com/ZSAb1/") == "7495123456789"
+
+
+def test_short_link_becomes_anyapi_store_url(monkeypatch):
+    monkeypatch.setattr(
+        "app.tiktok_shop_br.follow_http_until_app_scheme",
+        lambda url: "snssdk1180://ec/store?sellerId=7495123456789",
+    )
+    assert anyapi_store_url("https://vt.tiktok.com/ZSAb1/") == "https://www.tiktok.com/shop/store/shop/7495123456789"
+    assert anyapi_store_url("7495123456789") == "https://www.tiktok.com/shop/store/shop/7495123456789"
+    assert anyapi_store_url("https://www.tiktok.com/shop/store/goli-nutrition/7495794203056835079") == "https://www.tiktok.com/shop/store/goli-nutrition/7495794203056835079"
 
 
 def test_detail_cover_stays_the_main_image_ahead_of_gallery_and_desc():
@@ -148,206 +121,184 @@ def test_keyword_cover_url_becomes_the_product_image():
     assert "shop-avatar" not in product["image_url"]
 
 
-def test_product_links_are_normalized_to_the_detail_actor_url():
+def test_anyapi_search_item_maps_price_sales_and_image():
+    product = normalize_keyword_row({
+        "productId": "1732417183133045601",
+        "title": "Capa fosca",
+        "price": 29.9,
+        "originalPrice": 39.9,
+        "currency": "BRL",
+        "rating": 4.8,
+        "soldCount": 120,
+        "shopName": "Loja BR",
+        "sellerId": "7495123456789",
+        "reviewCount": 15,
+        "image": "https://example.com/cover.jpg",
+    }, keyword="capa", rate=1.21)
+    assert product["price_brl"] == 29.9
+    assert product["price_cny"] == 36.18
+    assert product["price_max_brl"] == 39.9
+    assert product["sold_count"] == 120
+    assert product["seller_name"] == "Loja BR"
+    assert product["image_url"] == "https://example.com/cover.jpg"
+    assert product["source_actor"] == SEARCH_OP
+
+
+def test_product_links_are_normalized_to_the_detail_url():
     assert normalize_product_url("https://shop.tiktok.com/br/pdp/1732417183133045688") == "https://www.tiktok.com/view/product/1732417183133045688"
     assert normalize_product_url("1732417183133045688") == "https://www.tiktok.com/view/product/1732417183133045688"
     with pytest.raises(ValueError, match="商品 ID"):
         normalize_product_url("https://shop.tiktok.com/br")
 
 
-def test_estimate_uses_free_plan_prices_and_store_minimum():
-    estimate = estimate_pull(_request(keywords=["camisa"], max_items=15))
-    assert estimate["estimate_usd"] == 0.229
-    store = estimate_pull(_request(shops=["7495123456789"], max_items=10))
-    assert store["estimate_usd"] == 0.08
-    assert "至少 25" in store["lines"][0]["detail"]
+def test_estimate_uses_anyapi_per_request_prices():
+    keyword = estimate_pull(_request(keywords=["camisa"], max_items=15))
+    assert keyword["estimate_usd"] == float(SEARCH_COST)
+    store = estimate_pull(_request(shops=["7495123456789"], max_items=25))
+    assert store["estimate_usd"] == float(SHOP_PAGE_COST * 2)
     detail = estimate_pull(_request(products=["1732417183133045688"]))
-    assert detail["estimate_usd"] == 0.027
-    assert estimate_pull(_request(keywords=["camisa"], max_charge_usd="0.01"))["within_cap"] is False
+    assert detail["estimate_usd"] == float(DETAIL_COST)
+    both = estimate_pull(_request(keywords=["camisa"], max_items=10, with_details=True))
+    assert both["estimate_usd"] == float(SEARCH_COST + DETAIL_COST * 10)
+    assert any("详情补充" in line["label"] for line in both["lines"])
 
 
-def test_keyword_search_passes_cap_and_converts_brl(monkeypatch):
-    monkeypatch.setattr("app.tiktok_shop_br.settings", replace(settings, apify_token=""))
-    client = FakeClient([{
-        "run": _run("search", 0.017),
-        "items": [{
-            "product_id": "1732417183133045601",
-            "product_title": "Camisa Brasil",
-            "real_price": "39.90",
-            "currency": "BRL",
-            "product_rating": 4.8,
-            "review_count": "12",
-            "total_sale_cnt": "100",
-            "total_sale_30d_cnt": "20",
-            "total_sale_gmv_30d_amt": "800",
-            "seller": {"seller_id": "7495000000000000001", "seller_name": "Loja BR"},
-            "category": "Moda",
-            "min_price": "35.00",
-            "max_price": "42.00",
-        }, {
-            "product_id": "1732417183133045602",
-            "product_title": "Fone bluetooth",
-            "real_price": 10,
-            "currency": "BRL",
-        }],
+def test_keyword_search_posts_anyapi_and_keeps_brl(monkeypatch):
+    monkeypatch.setattr("app.tiktok_shop_br.settings", replace(settings, anyapi_key=""))
+    poster = FakePoster([{
+        "found": True,
+        "data": {"items": [
+            {
+                "productId": "1732417183133045601",
+                "title": "Camisa Brasil",
+                "price": 39.9,
+                "currency": "BRL",
+                "rating": 4.8,
+                "reviewCount": 12,
+                "soldCount": 100,
+                "shopName": "Loja BR",
+                "sellerId": "7495000000000000001",
+                "image": "https://example.com/camisa.jpg",
+            },
+            {
+                "productId": "1732417183133045602",
+                "title": "Fone bluetooth",
+                "price": 10,
+                "currency": "BRL",
+                "image": "https://example.com/fone.jpg",
+            },
+        ]},
     }])
-    result = pull(_request(keywords=["camisa"], max_items=10, title_contains="camisa"), client=client)
-    assert len(client.calls) == 1
-    call = client.calls[0]
-    assert call["actor"] == SEARCH_ACTOR
-    assert call["run_input"] == {"country_code": "BR", "keyword": "camisa", "limit": 10, "page": 1}
-    assert call["max_total_charge_usd"] == Decimal("0.1530")
-    assert call["memory_mbytes"] == 1024
+    result = pull(_request(keywords=["camisa"], max_items=10, title_contains="camisa"), poster=poster)
+    assert poster.calls[0]["path"] == "/v1/run/tiktok_shop.search"
+    assert poster.calls[0]["body"] == {"query": "camisa", "country": "BR", "limit": 10}
     assert result["count"] == 1
     product = result["products"][0]
     assert product["title"] == "Camisa Brasil"
     assert product["price_brl"] == 39.9
     assert product["price_cny"] == 48.28
-    assert product["price_min_brl"] == 35
-    assert product["price_max_brl"] == 42
-    assert product["seller_name"] == "Loja BR"
-    assert product["url"] == "https://www.tiktok.com/view/product/1732417183133045601"
-    assert result["actual_cost_usd"] == 0.017
-    assert "标题包含" in " ".join(result["notices"]) or result["count"] == 1
+    assert product["image_url"] == "https://example.com/camisa.jpg"
+    assert result["actual_cost_usd"] == float(SEARCH_COST)
+    assert result["calls"][0]["actor"] == SEARCH_OP
 
 
-def test_keyword_pages_stop_when_the_budget_cannot_cover_another_start():
-    items = [{
-        "product_id": str(1732417183133045700 + index),
-        "product_title": f"Camisa {index}",
-        "real_price": 10,
-        "currency": "BRL",
-    } for index in range(10)]
-    client = FakeClient([
-        {"run": _run("page-1", 0.159), "items": items},
-        {"run": _run("page-2", 0.01), "items": items},
-    ])
-    result = pull(_request(keywords=["camisa"], max_items=20, max_charge_usd="0.16"), client=client)
-    assert len(client.calls) == 1
-    assert client.calls[0]["run_input"]["page"] == 1
-    assert client.calls[0]["max_total_charge_usd"] == Decimal("0.1530")
-    assert result["count"] == 10
-    assert "花费上限" in " ".join(result["errors"] + result["notices"])
-
-
-def test_store_rows_drop_notices_and_keep_brl_prices():
-    client = FakeClient([{
-        "run": _run("store", 0.008),
-        "items": [
-            {"type": "notice", "notice": "Free plan returns cached data only"},
-            {"type": "error", "error": "shop unavailable"},
-            {
-                "productId": "1732417183133045801",
-                "title": "Camisa do Brasil",
-                "avgSellingPrice": 29.9,
-                "currency": "BRL",
-                "unitsSold": 40,
-                "revenue": 1200,
-                "category": "Moda",
+def test_store_pages_until_the_limit_and_stops_on_budget():
+    def page(cursor, ids):
+        return {
+            "found": True,
+            "data": {
+                "shopName": "Loja",
+                "hasMore": True,
+                "nextCursor": "cursor-2" if cursor == "" else "",
+                "products": [{
+                    "productId": product_id,
+                    "title": f"Item {product_id}",
+                    "price": 10,
+                    "currency": "BRL",
+                    "soldCount": 3,
+                    "image": "https://example.com/p.jpg",
+                } for product_id in ids],
             },
-        ],
-    }])
-    result = pull(_request(shops=["7495123456789"], max_items=10), client=client)
-    call = client.calls[0]
-    assert call["actor"] == "lergassy/tiktok-shop-top-products-scraper"
-    assert call["run_input"]["country"] == "BR"
-    assert call["run_input"]["period"] == "last30Day"
-    assert call["run_input"]["sortBy"] == "revenue"
-    assert call["run_input"]["shopIds"] == ["7495123456789"]
-    assert call["run_input"]["maxResultsPerSource"] == 25
-    assert call["run_input"]["addAnalytics"] is False
-    assert result["count"] == 1
-    assert "Free plan returns cached data only" in result["notices"]
-    assert "shop unavailable" in result["notices"]
-    product = result["products"][0]
-    assert product["price_brl"] == 29.9
-    assert product["price_cny"] == 36.18
-    assert product["sold_30d"] == 40
-    assert product["gmv_currency"] == "USD"
-    assert product["source_kind"] == "store"
+        }
 
-
-def test_alternate_store_actor_is_selectable():
-    client = FakeClient([{"run": _run("alt", 0.0045), "items": [{
-        "productId": "1732417183133045901",
-        "title": "Moletom",
-        "price": 50,
-        "currency": "BRL",
-        "shopId": "7495123456789",
-        "shopName": "Loja",
-        "soldCount": 3,
-    }]}])
-    result = pull(_request(shops=["7495123456789"], store_source="unseenuser", max_items=5), client=client)
-    assert client.calls[0]["run_input"]["mode"] == "shop_catalog"
-    assert client.calls[0]["run_input"]["region"] == "BR"
-    assert client.calls[0]["run_input"]["shopUrls"] == ["https://www.tiktok.com/shop/store/shop/7495123456789"]
+    poster = FakePoster([
+        page("", ["1732417183133045701", "1732417183133045702"]),
+        page("cursor-2", ["1732417183133045703"]),
+    ])
+    result = pull(_request(shops=["7495123456789"], max_items=3, max_charge_usd="0.003"), poster=poster)
+    assert [call["body"]["cursor"] for call in poster.calls] == ["", "cursor-2"]
+    assert poster.calls[0]["body"]["url"] == "https://www.tiktok.com/shop/store/shop/7495123456789"
+    assert poster.calls[0]["body"]["region"] == "BR"
+    assert result["count"] == 3
     assert result["products"][0]["seller_name"] == "Loja"
-    assert result["products"][0]["price_cny"] == 60.5
+    assert result["actual_cost_usd"] == float(SHOP_PAGE_COST * 2)
+    assert result["calls"][0]["actor"] == SHOP_OP
+
+    poor = FakePoster([page("", ["1732417183133045701"])])
+    stopped = pull(_request(shops=["7495123456789"], max_items=30, max_charge_usd="0.001"), poster=poor)
+    assert poor.calls == []
+    assert any("不够" in error for error in stopped["errors"])
 
 
-def test_detail_url_is_normalized_before_the_actor_call():
-    client = FakeClient([{
-        "run": _run("detail", 0.027),
-        "items": [{
-            "product_id": "1732417183133045688",
-            "product_name": "Camisa oficial",
-            "real_price": 20,
+def test_detail_checkbox_requests_product_endpoint():
+    poster = FakePoster([
+        {"found": True, "data": {"items": [{
+            "productId": "1732417183133045601",
+            "title": "Capinha",
+            "price": 19.9,
             "currency": "BRL",
-            "sale_cnt": 9,
-            "labels": {"rating": "4.6"},
-            "seller": {"seller_id": "7495123456789", "seller_name": "Loja"},
-            "images": ["https://example.com/a.jpg"],
-        }],
-    }])
-    result = pull(_request(products=["https://shop.tiktok.com/br/pdp/1732417183133045688"]), client=client)
-    assert client.calls[0]["actor"] == DETAIL_ACTOR
-    assert client.calls[0]["run_input"] == {
-        "url": "https://www.tiktok.com/view/product/1732417183133045688",
-        "region": "BR",
-    }
+            "image": "https://example.com/cover.jpg",
+        }]}},
+        {"found": True, "data": {"product": {
+            "productId": "1732417183133045601",
+            "title": "Capinha MagSafe",
+            "price": 19.9,
+            "currency": "BRL",
+            "image": "https://example.com/cover.jpg",
+            "images": ["https://example.com/2.jpg"],
+            "description": "Capa rígida azul",
+        }}},
+    ])
+    result = pull(_request(keywords=["capinha"], max_items=10, with_details=True), poster=poster)
+    assert [call["path"] for call in poster.calls] == ["/v1/run/tiktok_shop.search", "/v1/run/tiktok_shop.product"]
+    assert poster.calls[1]["body"]["url"] == "https://www.tiktok.com/view/product/1732417183133045601"
+    assert poster.calls[1]["body"]["region"] == "BR"
     product = result["products"][0]
-    assert product["rating"] == 4.6
-    assert product["price_cny"] == 24.2
-    assert product["image_url"] == "https://example.com/a.jpg"
-    assert product["source_kind"] == "detail"
+    assert product["source_kind"] == "keyword"
+    assert product["image_url"] == "https://example.com/cover.jpg"
+    assert "https://example.com/2.jpg" in product["images"]
+    assert product["description"] == "Capa rígida azul"
+    assert result["calls"][1]["actor"] == DETAIL_OP
 
 
-def test_invalid_inputs_do_not_call_apify():
-    client = FakeClient([])
+def test_invalid_inputs_do_not_call_anyapi():
+    poster = FakePoster([])
     result = pull(_request(
         shops=["https://shop.tiktok.com/br/pdp/1732417183133045688"],
         products=["不是商品"],
-    ), client=client)
-    assert client.calls == []
+    ), poster=poster)
+    assert poster.calls == []
     assert result["empty"] is True
     assert any("单个商品" in error for error in result["errors"])
     assert any("商品 ID" in error for error in result["errors"])
 
 
-def test_running_actor_is_aborted():
-    client = FakeClient([{"run": _run("hung", None, status="RUNNING", message="still going"), "items": []}])
-    with pytest.raises(TimeoutError, match="中止"):
-        call_actor(client, SEARCH_ACTOR, {"country_code": "BR"}, Decimal("1"), 30)
-    assert client.aborted == ["run-hung"]
+def test_anyapi_http_error_is_reported_without_the_key():
+    poster = FakePoster([TikTokShopCallError("AnyAPI 密钥无效或未授权。请检查 .env 里的 ANYAPI_KEY，不要把密钥提交到仓库。")])
+    result = pull(_request(keywords=["camisa"]), poster=poster)
+    assert result["products"] == []
+    assert "ANYAPI_KEY" in result["errors"][0]
+    assert "secret-value" not in result["errors"][0]
 
 
-def test_unauthorized_actor_error_does_not_echo_a_token():
-    class UnauthorizedError(Exception):
-        pass
-
-    client = FakeClient([{"raise": UnauthorizedError("token rejected")}])
-    with pytest.raises(TikTokShopCallError, match="APIFY_TOKEN") as caught:
-        call_actor(client, SEARCH_ACTOR, {}, Decimal("1"), 30)
-    assert "token rejected" not in str(caught.value) or "令牌" in str(caught.value)
-
-
-def test_pull_requires_token_and_never_reads_it_into_config(monkeypatch):
-    monkeypatch.setattr("app.tiktok_shop_br.settings", replace(settings, apify_token="super-secret-token"))
+def test_pull_requires_anyapi_key(monkeypatch):
+    monkeypatch.setattr("app.tiktok_shop_br.settings", replace(settings, anyapi_key="super-secret-key"))
     config = public_config()
     assert config["token_configured"] is True
-    assert "super-secret-token" not in json.dumps(config)
-    monkeypatch.setattr("app.tiktok_shop_br.settings", replace(settings, apify_token=""))
-    with pytest.raises(TikTokShopConfigError, match="APIFY_TOKEN"):
+    assert config["provider"] == "anyapi"
+    assert "super-secret-key" not in json.dumps(config)
+    monkeypatch.setattr("app.tiktok_shop_br.settings", replace(settings, anyapi_key=""))
+    with pytest.raises(TikTokShopConfigError, match="ANYAPI_KEY"):
         pull(_request(keywords=["camisa"]))
 
 
@@ -363,17 +314,18 @@ def test_live_rate_falls_back_to_the_configured_value(monkeypatch):
 
 
 def test_csv_and_latest_file_round_trip(tmp_path, monkeypatch):
-    monkeypatch.setattr("app.tiktok_shop_br.settings", replace(settings, tiktok_shop_dir=tmp_path, apify_token=""))
-    client = FakeClient([{
-        "run": _run("search", 0.017),
-        "items": [{
-            "product_id": "1732417183133045601",
-            "product_title": "Camisa Brasil",
-            "real_price": "39.90",
+    monkeypatch.setattr("app.tiktok_shop_br.settings", replace(settings, tiktok_shop_dir=tmp_path, anyapi_key=""))
+    poster = FakePoster([{
+        "found": True,
+        "data": {"items": [{
+            "productId": "1732417183133045601",
+            "title": "Camisa Brasil",
+            "price": 39.9,
             "currency": "BRL",
-        }],
+            "image": "https://example.com/camisa.jpg",
+        }]},
     }])
-    result = pull(_request(keywords=["camisa"]), client=client)
+    result = pull(_request(keywords=["camisa"]), poster=poster)
     save_latest(result)
     loaded = load_latest()
     assert loaded["products"][0]["price_cny"] == 48.28
@@ -381,52 +333,10 @@ def test_csv_and_latest_file_round_trip(tmp_path, monkeypatch):
     assert "价格人民币" in text
     assert "48.28" in text
     assert "Camisa Brasil" in text
+    assert "https://example.com/camisa.jpg" in text
 
 
-def test_keyword_rows_can_be_enriched_with_detail_gallery():
-    client = FakeClient([
-        {"run": _run("search", 0.017), "items": [{
-            "product_id": "1732417183133045601",
-            "product_title": "Capinha",
-            "real_price": "19.90",
-            "currency": "BRL",
-            "cover_url": "https://example.com/cover.jpg",
-        }]},
-        {"run": _run("detail", 0.027), "items": [{
-            "product_id": "1732417183133045601",
-            "product_name": "Capinha MagSafe",
-            "real_price": 19.9,
-            "currency": "BRL",
-            "images": ["https://example.com/1.jpg", "https://example.com/2.jpg", "https://example.com/3.jpg"],
-            "product_desc": [{"text": "Capa rígida azul"}],
-            "skus": [{"spec": "Azul", "real_price": 19.9, "stock": 4}],
-            "labels": {"rating": "4.9"},
-        }]},
-    ])
-    result = pull(_request(keywords=["capinha"], max_items=10, with_details=True), client=client)
-    assert [call["actor"] for call in client.calls] == [SEARCH_ACTOR, DETAIL_ACTOR]
-    assert client.calls[1]["run_input"] == {
-        "url": "https://www.tiktok.com/view/product/1732417183133045601",
-        "region": "BR",
-    }
-    assert client.calls[1]["max_total_charge_usd"] == Decimal("0.0280")
-    product = result["products"][0]
-    assert product["source_kind"] == "keyword"
-    assert product["image_url"] == "https://example.com/cover.jpg"
-    assert product["images"][:4] == [
-        "https://example.com/cover.jpg",
-        "https://example.com/1.jpg",
-        "https://example.com/2.jpg",
-        "https://example.com/3.jpg",
-    ]
-    assert product["description"] == "Capa rígida azul"
-    assert product["skus"][0]["spec"] == "Azul"
-    estimate = estimate_pull(_request(keywords=["capinha"], max_items=10, with_details=True))
-    assert estimate["estimate_usd"] == 0.422
-    assert any("展示图" in line["label"] for line in estimate["lines"])
-
-
-def test_shop_page_is_linked_and_speaks_chinese():
+def test_shop_page_describes_anyapi():
     root = Path(__file__).parents[1]
     index = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
     page = (root / "app" / "static" / "tiktok-shop.html").read_text(encoding="utf-8")
@@ -435,8 +345,8 @@ def test_shop_page_is_linked_and_speaks_chinese():
     assert "巴西店品" in index
     assert "立即研究" in index
     assert "导出 CSV" in page
-    assert "展示图" in page
-    assert "APIFY_TOKEN" in page
+    assert "ANYAPI_KEY" in page
+    assert "AnyAPI" in page
     assert "/api/tiktok-shop/pull" in script
     assert "/api/tiktok-shop/export.csv" in script
-    assert "预估" in script or "estimate" in script
+    assert "anyapi" in script

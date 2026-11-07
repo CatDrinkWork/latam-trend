@@ -45,7 +45,7 @@ function money(value, digits = 2) {
 }
 
 function usd(value) {
-  const text = money(value, 4);
+  const text = money(value, 5);
   return text ? `US$ ${text}` : '—';
 }
 
@@ -55,7 +55,7 @@ function payload() {
     keywords: keywordInput.value,
     products: productInput.value,
     max_items: Number(maxItems.value || 10),
-    store_source: storeSource.value || 'lergassy',
+    store_source: storeSource.value || 'anyapi',
     title_contains: titleContains.value,
     brl_cny_rate: Number(fxRate.value || 0),
     max_charge_usd: Number(maxCharge.value || 0),
@@ -161,7 +161,7 @@ async function refreshEstimate() {
   if (!hasInput()) {
     estimateValue.textContent = 'US$ 0.00';
     estimateLines.innerHTML = '';
-    estimateNote.textContent = '填写店铺、关键词或商品后显示预估。关键词搜索约 $0.015/条 + $0.002 启动；详情约 $0.025/条 + $0.002 启动。';
+    estimateNote.textContent = '填写店铺、关键词或商品后显示预估。AnyAPI 按请求计费：关键词约 $0.00095/次，店铺约 $0.0012/页，详情约 $0.00095/次。';
     return;
   }
   try {
@@ -207,7 +207,7 @@ async function loadConfig(live) {
   fxSource.textContent = bits.join(' · ');
   if (config.rate_note) fxSource.textContent += `。${config.rate_note}`;
   tokenBanner.hidden = tokenConfigured;
-  tokenBanner.textContent = tokenConfigured ? '' : '未配置 APIFY_TOKEN。可以先看预估费用；在 .env 填写令牌并重启服务后才能真正拉取。不要把令牌写进页面或提交到仓库。';
+  tokenBanner.textContent = tokenConfigured ? '' : '未配置 ANYAPI_KEY。可以先看预估费用；在 .env 填写密钥并重启服务后才能真正拉取。不要把密钥写进页面或提交到仓库。';
   runPull.disabled = !tokenConfigured;
   renderSourceNote();
   scheduleEstimate();

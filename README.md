@@ -80,27 +80,30 @@ Instagram、TikTok 和销售平台只允许通过授权接口、第三方合规�
 
 看板右上角「巴西店品」，或直接打开 http://127.0.0.1:8000/tiktok-shop 。
 
-在 `.env` 里配置下面几项。令牌只放在本机，不要写进代码，也不要提交到仓库：
+在 `.env` 里配置下面几项。密钥只放在本机，不要写进代码，也不要提交到仓库：
 
 ```env
-APIFY_TOKEN=
-APIFY_MAX_TOTAL_CHARGE_USD=1
-APIFY_RUN_TIMEOUT_SECONDS=180
+ANYAPI_KEY=
+TIKTOK_SHOP_MAX_CHARGE_USD=1
+TIKTOK_SHOP_TIMEOUT_SECONDS=60
 BRL_CNY_RATE=1.21
 ```
 
-`APIFY_TOKEN` 是 Apify 控制台的 API 令牌。`APIFY_MAX_TOTAL_CHARGE_USD` 是单次拉取的花费上限，会作为每次 Actor 运行的 `maxTotalChargeUsd`。`BRL_CNY_RATE` 是雷亚尔兑人民币，页面上的价格会同时显示 BRL 和按这个汇率换算的人民币；页面也可以临时读取一次公开汇率，读不到就用这里的配置（2026 年 11 月大约 1.21）。
+`ANYAPI_KEY` 是 [AnyAPI](https://api.getanyapi.com) 的密钥，请求头使用 `Authorization: Bearer <ANYAPI_KEY>`。巴西 TikTok Shop 拉取走这一个接口，不再调用 Apify。`TIKTOK_SHOP_MAX_CHARGE_USD` 是这一次拉取的花费上限，到顶后停止继续发请求。旧环境变量 `APIFY_MAX_TOTAL_CHARGE_USD` 和 `APIFY_RUN_TIMEOUT_SECONDS` 仍可作为回退。`BRL_CNY_RATE` 是雷亚尔兑人民币，页面上的价格会同时显示 BRL 和按这个汇率换算的人民币；页面也可以临时读取一次公开汇率，读不到就用这里的配置（2026 年 11 月大约 1.21）。
+
+费用按请求计算，不是按商品条数（2026-11 公开价）：
+
+- 关键词 `POST /v1/run/tiktok_shop.search`：约 $0.00095/次，`limit` 1–30。巴西站常常一次就返回大约 30 条。
+- 店铺 `POST /v1/run/tiktok_shop.shop_products`：约 $0.0012/页，每页大约 20 条。有 `nextCursor` 且还没到条数上限时才翻页。
+- 详情 `POST /v1/run/tiktok_shop.product`：约 $0.00095/次。列表结果已经带主图、价格和销量；只有勾了「再拉商品详情」才会再请求。
 
 页面上可以填：
 
-- 店铺：数字 seller ID、TikTok 店铺链接，或 `https://vt.tiktok.com/XXXX/` 这类短链。短链的 HTTP 跳转会落到 `snssdk1180://ec/store?sellerId=<id>`，程序只解析这个地址里的 `sellerId`，不会再请求 App scheme。
-- 关键词：巴西站搜索。每页最多 10 条，需要更多时按 `page` 自动翻页。这个接口经常夹带不相关热销，可以填「标题需包含」把标题里没有这个词的结果滤掉（滤掉的行仍会计费）。
-- 单个商品：商品链接或商品 ID。`shop.tiktok.com/.../pdp/...` 会先抽出数字 ID，再转成详情接口唯一接受的 `https://www.tiktok.com/view/product/<id>`。
-- 「同时拉取详情和展示图」会在关键词或店铺列表之外，再为最多 N 个商品各请求一次详情。列表接口通常只有一张封面；展示图、描述和 SKU 来自详情接口，每个大约 $0.027，并且单次花费单独封顶。
+- 店铺：数字 seller ID、带数字 ID 的店铺页，或 `https://vt.tiktok.com/XXXX/` 这类短链。短链的 HTTP 跳转会落到 `snssdk1180://ec/store?sellerId=<id>`，程序只解析这个地址里的 `sellerId`，不会再请求 App scheme，然后拼成 `https://www.tiktok.com/shop/store/shop/<sellerId>`。如果原链接已经是 `/store/<slug>/<id>`，就保留原来的 slug。只有名字、没有数字 ID 的店铺链接会被拒绝。
+- 关键词：巴西站搜索。可以填「标题需包含」，过滤发生在本地；这一次请求的费用不会因为滤掉几行而减少。
+- 单个商品：商品链接或商品 ID。会转成 `https://www.tiktok.com/view/product/<id>` 再请求详情。
 
-点拉取之前会按 Apify 免费档标价显示预估花费；跑完后如果 Actor 返回了 `usageTotalUsd`，页面显示实际花费。结果在表格里，可导出 CSV（也保留最近一次结果在 `data/tiktok-shop/latest.json`）。
-
-店铺默认用 `lergassy/tiktok-shop-top-products-scraper`（近 30 天、按销售额、巴西）。免费计划只返回缓存，并可能夹带 `type=notice` 的说明，这些说明会显示在表格上方，不会当成商品。付费计划才是该店的完整数据，每个店铺至少 25 条。下拉可以换成 `unseenuser/TikTok-Shop-Scraper` 的 `shop_catalog`（`region=BR`）作为备选。要再换一个店铺源，在 `app/tiktok_shop_br.py` 的 `STORE_ACTORS` 里加一项即可。
+点拉取之前，页面按上面的单价显示预估花费。结果在表格里，可导出 CSV，最近一次也写在 `data/tiktok-shop/latest.json`。
 
 ## 输出目录
 

@@ -4,7 +4,7 @@
   <meta charset="utf-8"/>
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <title>巴西 TikTok Shop 商品拉取</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261106-shop4"/>
+  <link rel="stylesheet" href="/static/styles.css?v=20261107-anyapi"/>
 </head>
 <body class="shop-page">
 <main class="shell">
@@ -12,7 +12,7 @@
     <div>
       <p class="eyebrow">巴西市场 · Apify</p>
       <h1>TikTok Shop 商品拉取</h1>
-      <p class="muted">按店铺、关键词或单个商品拉取巴西站数据。价格同时显示雷亚尔和人民币。令牌只从本机 .env 的 APIFY_TOKEN 读取。</p>
+      <p class="muted">按店铺、关键词或单个商品拉取巴西站数据。价格同时显示雷亚尔和人民币。密钥只从本机 .env 的 ANYAPI_KEY 读取。</p>
     </div>
     <div class="actions"><a class="text-link" href="/">返回日报</a></div>
   </header>
@@ -27,19 +27,19 @@
       </div>
       <span class="generated-at">每行一个，也可逗号分隔</span>
     </div>
-    <p class="collector-note">店铺可填数字 seller ID、店铺链接，或 vt.tiktok.com 短链（短链会跳到 snssdk1180://ec/store?sellerId=…，只读取这个跳转，不会再打开 App）。商品链接里的数字 ID 会转成详情接口要求的 https://www.tiktok.com/view/product/&lt;id&gt;。</p>
+    <p class="collector-note">店铺可填数字 seller ID、带数字 ID 的店铺页，或 vt.tiktok.com 短链。短链只解析到 sellerId，再拼成 https://www.tiktok.com/shop/store/shop/&lt;sellerId&gt; 交给 AnyAPI。关键词按请求计费（约 $0.00095/次，每次最多 30 条），店铺约 $0.0012/页。</p>
     <div class="shop-form">
       <label>店铺 ID / 链接<textarea id="shop-input" placeholder="7495…&#10;https://vt.tiktok.com/XXXX/"></textarea></label>
       <label>巴西站关键词<textarea id="keyword-input" placeholder="camisa&#10;moletom"></textarea></label>
       <label class="shop-span">单个商品（可选，商品链接或商品 ID）<textarea id="product-input" placeholder="https://shop.tiktok.com/br/pdp/1732… 或直接填商品 ID"></textarea></label>
       <div class="shop-controls shop-span">
         <label>每个来源最多条数<input id="max-items" type="number" min="1" max="100" value="10"/></label>
-        <label>店铺数据源<select id="store-source"></select></label>
+        <label>数据源<select id="store-source"></select></label>
         <label>标题需包含（可选）<input id="title-contains" type="text" placeholder="只保留标题里有这个词的关键词结果" autocomplete="off"/></label>
         <label>花费上限（美元）<input id="max-charge" type="number" min="0.01" max="100" step="0.01" value="1"/></label>
       </div>
       <p id="store-note" class="shop-source-note shop-span"></p>
-      <label class="shop-check shop-span"><input id="with-details" type="checkbox" checked/> 同时拉取详情和展示图。关键词和店铺列表通常只有一张封面；勾上后，最多再为上面的条数各请求一次详情（每个约 $0.027），补多张展示图、描述和 SKU。单次详情花费单独封顶。</label>
+      <label class="shop-check shop-span"><input id="with-details" type="checkbox"/> 再拉商品详情。列表结果已经有主图、价格和销量；勾上后最多再为这些商品各请求一次详情（约 $0.00095/次），用来补描述和更多图片。</label>
       <div class="shop-controls shop-span">
         <label>1 BRL 兑人民币<input id="fx-rate" type="number" min="0.01" max="100" step="0.0001" value="1.21"/></label>
         <label>汇率来源<span id="fx-source" class="shop-source-note">配置值</span></label>
@@ -81,6 +81,6 @@
     <p id="result-empty" class="shop-empty">还没有结果。填好条件后点「开始拉取」。</p>
   </section>
 </main>
-<script src="/static/tiktok-shop.js?v=20261106-shop4"></script>
+<script src="/static/tiktok-shop.js?v=20261107-anyapi"></script>
 </body>
 </html>

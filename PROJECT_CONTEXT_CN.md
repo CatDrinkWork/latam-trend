@@ -30,7 +30,7 @@
 - AI 图片生成接口：生成结果保存在 `data/ai-artwork`，前端可以点击查看。
 - 热点二创预览：每条精选机会可点击“生成 3 张热点二创预览”，后端按主题化构图角度生成 3 张原创插画，以 `item_id` 固定文件名缓存到 `data/ai-artwork`（已缓存则复用，不重复调接口）；提示词强制不含真实 Logo、肖像、角色、电影画面或商标。需已配置 AI 图片接口且该热点已入库（正式研究）。
 - 每日定时研究任务：由 APScheduler 驱动。
-- 巴西 TikTok Shop 商品拉取页（`/tiktok-shop`）：用 Apify 按店铺、关键词或单个商品拉取巴西站商品，表格展示雷亚尔和人民币，并导出 CSV。令牌来自 `APIFY_TOKEN`。
+- 巴西 TikTok Shop 商品拉取页（`/tiktok-shop`）：用 AnyAPI 按店铺、关键词或单个商品拉取巴西站商品，表格展示雷亚尔和人民币，并导出 CSV。密钥来自 `ANYAPI_KEY`。
 - 本地 SQLite 持久化日报，刷新页面或重启服务后可以恢复最新日报。
 
 ## 3. 重要合规边界
@@ -130,6 +130,9 @@ AI_IMAGE_SIZE=1024x1024
 AI_IMAGE_QUALITY=high
 AI_IMAGE_BACKGROUND=transparent
 AI_ARTWORK_DIR=data/ai-artwork
+ANYAPI_KEY=
+TIKTOK_SHOP_MAX_CHARGE_USD=1
+BRL_CNY_RATE=1.21
 ```
 
 AI 图片接口需要填写兼容 OpenAI Images API 的基础地址和密钥。项目调用：
