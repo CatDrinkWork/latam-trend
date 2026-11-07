@@ -861,9 +861,34 @@ def anyapi_post(path: str, body: dict[str, Any], timeout_seconds: int) -> dict[s
     return payload
 
 
+def _envelope(payload: dict[str, Any]) -> dict[str, Any]:
+    """AnyAPI 把业务结果放在 output 里。顶层 items 是条数，不是商品数组。
+
+    没有 output 时退回文档里的 {found, data}，方便旧响应和测试。
+    """
+    output = payload.get("output")
+    if isinstance(output, dict):
+        return output
+    return payload
+
+
 def _data(payload: dict[str, Any]) -> dict[str, Any]:
-    data = payload.get("data")
+    data = _envelope(payload).get("data")
     return data if isinstance(data, dict) else {}
+
+
+def _found(payload: dict[str, Any]) -> Any:
+    return _envelope(payload).get("found")
+
+
+def _charged(payload: dict[str, Any], fallback: Decimal) -> Decimal:
+    cost = payload.get("costUsd")
+    if cost in (None, ""):
+        return fallback
+    try:
+        return Decimal(str(cost))
+    except Exception:
+        return fallback
 
 
 def _merge(rows: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> None:
@@ -901,12 +926,13 @@ def _pull_keyword(poster: Callable[..., dict[str, Any]], keyword: str, request: 
         payload = poster(SEARCH_PATH, body, request.timeout_seconds)
     except TikTokShopCallError as error:
         return [], [], [f"关键词「{keyword}」：{error}"], []
-    budget.add(SEARCH_COST)
-    calls = [{"actor": SEARCH_OP, "status": "SUCCEEDED", "cost_usd": float(SEARCH_COST), "summary": f"query={keyword} limit={limit}", "capped": False}]
+    charged = _charged(payload, SEARCH_COST)
+    budget.add(charged)
+    calls = [{"actor": SEARCH_OP, "status": "SUCCEEDED", "cost_usd": float(charged), "summary": f"query={keyword} limit={limit}", "capped": False}]
     data = _data(payload)
     raw_items = data.get("items") if isinstance(data.get("items"), list) else []
     notices: list[str] = []
-    if payload.get("found") is False or not raw_items:
+    if _found(payload) is False or not raw_items:
         notices.append(f"关键词「{keyword}」没有返回商品。")
     products: list[dict[str, Any]] = []
     scanned = 0
@@ -951,13 +977,14 @@ def _pull_store(poster: Callable[..., dict[str, Any]], shop_input: str, request:
         except TikTokShopCallError as error:
             errors.append(f"店铺 {shop_id}：{error}")
             break
-        budget.add(SHOP_PAGE_COST)
+        charged = _charged(payload, SHOP_PAGE_COST)
+        budget.add(charged)
         pages += 1
-        calls.append({"actor": SHOP_OP, "status": "SUCCEEDED", "cost_usd": float(SHOP_PAGE_COST), "summary": store_url, "capped": False})
+        calls.append({"actor": SHOP_OP, "status": "SUCCEEDED", "cost_usd": float(charged), "summary": store_url, "capped": False})
         data = _data(payload)
         shop_name = _clean_text(data.get("shopName") or "")
         raw_items = data.get("products") if isinstance(data.get("products"), list) else []
-        if payload.get("found") is False and not raw_items and pages == 1:
+        if _found(payload) is False and not raw_items and pages == 1:
             notices.append(f"店铺 {shop_id} 没有返回商品。")
         for item in raw_items:
             if not isinstance(item, dict) or len(products) >= request.max_items:
@@ -996,10 +1023,11 @@ def _pull_detail(poster: Callable[..., dict[str, Any]], product_url: str, reques
         payload = poster(DETAIL_PATH, body, request.timeout_seconds)
     except TikTokShopCallError as error:
         return [], [], [f"商品详情 {product_url}：{error}"], []
-    budget.add(DETAIL_COST)
-    calls = [{"actor": DETAIL_OP, "status": "SUCCEEDED", "cost_usd": float(DETAIL_COST), "summary": product_url, "capped": False}]
+    charged = _charged(payload, DETAIL_COST)
+    budget.add(charged)
+    calls = [{"actor": DETAIL_OP, "status": "SUCCEEDED", "cost_usd": float(charged), "summary": product_url, "capped": False}]
     item = _unwrap_product(payload)
-    if not item or payload.get("found") is False:
+    if not item or _found(payload) is False:
         return [], [f"商品 {product_url} 没有返回详情。"], [], calls
     product = normalize_detail_row(item, product_url=product_url, rate=request.brl_cny_rate)
     if not product["title"] and not product["product_id"]:

@@ -45,6 +45,20 @@ class FakePoster:
         return spec
 
 
+def _live(data, *, found=True, cost=0.00095):
+    """线上 AnyAPI 的信封：商品在 output.data 里，顶层 items 只是条数。"""
+    rows = data.get("items") if isinstance(data.get("items"), list) else data.get("products")
+    count = len(rows) if isinstance(rows, list) else 0
+    return {
+        "output": {"found": found, "data": data},
+        "provider": "AnyAPI",
+        "costUsd": cost,
+        "items": count,
+        "replayed": False,
+        "resultId": "result-test",
+    }
+
+
 def _request(**payload):
     payload.setdefault("max_charge_usd", "1")
     payload.setdefault("brl_cny_rate", "1.21")
@@ -165,9 +179,7 @@ def test_estimate_uses_anyapi_per_request_prices():
 
 def test_keyword_search_posts_anyapi_and_keeps_brl(monkeypatch):
     monkeypatch.setattr("app.tiktok_shop_br.settings", replace(settings, anyapi_key=""))
-    poster = FakePoster([{
-        "found": True,
-        "data": {"items": [
+    poster = FakePoster([_live({"items": [
             {
                 "productId": "1732417183133045601",
                 "title": "Camisa Brasil",
@@ -187,8 +199,7 @@ def test_keyword_search_posts_anyapi_and_keeps_brl(monkeypatch):
                 "currency": "BRL",
                 "image": "https://example.com/fone.jpg",
             },
-        ]},
-    }])
+        ]}, cost=0.00095)])
     result = pull(_request(keywords=["camisa"], max_items=10, title_contains="camisa"), poster=poster)
     assert poster.calls[0]["path"] == "/v1/run/tiktok_shop.search"
     assert poster.calls[0]["body"] == {"query": "camisa", "country": "BR", "limit": 10}
@@ -204,9 +215,7 @@ def test_keyword_search_posts_anyapi_and_keeps_brl(monkeypatch):
 
 def test_store_pages_until_the_limit_and_stops_on_budget():
     def page(cursor, ids):
-        return {
-            "found": True,
-            "data": {
+        return _live({
                 "shopName": "Loja",
                 "hasMore": True,
                 "nextCursor": "cursor-2" if cursor == "" else "",
@@ -218,8 +227,7 @@ def test_store_pages_until_the_limit_and_stops_on_budget():
                     "soldCount": 3,
                     "image": "https://example.com/p.jpg",
                 } for product_id in ids],
-            },
-        }
+        }, cost=0.0012)
 
     poster = FakePoster([
         page("", ["1732417183133045701", "1732417183133045702"]),
@@ -242,22 +250,22 @@ def test_store_pages_until_the_limit_and_stops_on_budget():
 
 def test_detail_checkbox_requests_product_endpoint():
     poster = FakePoster([
-        {"found": True, "data": {"items": [{
+        _live({"items": [{
             "productId": "1732417183133045601",
             "title": "Capinha",
             "price": 19.9,
             "currency": "BRL",
             "image": "https://example.com/cover.jpg",
-        }]}},
-        {"found": True, "data": {"product": {
+        }]}),
+        _live({"product": {
             "productId": "1732417183133045601",
             "title": "Capinha MagSafe",
             "price": 19.9,
-            "currency": "BRL",
+            "currency": None,
             "image": "https://example.com/cover.jpg",
             "images": ["https://example.com/2.jpg"],
             "description": "Capa rígida azul",
-        }}},
+        }}, cost=0.00095),
     ])
     result = pull(_request(keywords=["capinha"], max_items=10, with_details=True), poster=poster)
     assert [call["path"] for call in poster.calls] == ["/v1/run/tiktok_shop.search", "/v1/run/tiktok_shop.product"]
@@ -315,16 +323,13 @@ def test_live_rate_falls_back_to_the_configured_value(monkeypatch):
 
 def test_csv_and_latest_file_round_trip(tmp_path, monkeypatch):
     monkeypatch.setattr("app.tiktok_shop_br.settings", replace(settings, tiktok_shop_dir=tmp_path, anyapi_key=""))
-    poster = FakePoster([{
-        "found": True,
-        "data": {"items": [{
+    poster = FakePoster([_live({"items": [{
             "productId": "1732417183133045601",
             "title": "Camisa Brasil",
             "price": 39.9,
-            "currency": "BRL",
+            "currency": None,
             "image": "https://example.com/camisa.jpg",
-        }]},
-    }])
+        }]}, cost=0.00095)])
     result = pull(_request(keywords=["camisa"]), poster=poster)
     save_latest(result)
     loaded = load_latest()
@@ -334,6 +339,24 @@ def test_csv_and_latest_file_round_trip(tmp_path, monkeypatch):
     assert "48.28" in text
     assert "Camisa Brasil" in text
     assert "https://example.com/camisa.jpg" in text
+
+
+def test_docs_envelope_without_output_still_parses():
+    poster = FakePoster([{
+        "found": True,
+        "data": {"items": [{
+            "productId": "1732417183133045609",
+            "title": "Capa iphone",
+            "price": 12,
+            "currency": "BRL",
+            "image": "https://example.com/docs.jpg",
+        }]},
+        "items": 99,
+    }])
+    result = pull(_request(keywords=["capa iphone"], max_items=10), poster=poster)
+    assert result["count"] == 1
+    assert result["products"][0]["title"] == "Capa iphone"
+    assert result["products"][0]["price_currency"] == "BRL"
 
 
 def test_shop_page_describes_anyapi():
