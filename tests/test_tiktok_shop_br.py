@@ -113,10 +113,10 @@ def test_detail_cover_stays_the_main_image_ahead_of_gallery_and_desc():
             {"text": "Capa rígida"},
         ],
     }, product_url="https://www.tiktok.com/view/product/1732417183133045601", rate=1.21)
-    assert product["image_url"] == "https://example.com/main.jpg"
+    assert product["image_url"] == "https://example.com/gallery-1.jpg"
     assert product["images"] == [
-        "https://example.com/main.jpg",
         "https://example.com/gallery-1.jpg",
+        "https://example.com/main.jpg",
         "https://example.com/desc.jpg",
     ]
     assert product["description"] == "Capa rígida"
@@ -158,9 +158,9 @@ def test_anyapi_search_item_maps_price_sales_and_image():
     assert product["source_actor"] == SEARCH_OP
 
 
-def test_product_links_are_normalized_to_the_detail_url():
-    assert normalize_product_url("https://shop.tiktok.com/br/pdp/1732417183133045688") == "https://www.tiktok.com/view/product/1732417183133045688"
-    assert normalize_product_url("1732417183133045688") == "https://www.tiktok.com/view/product/1732417183133045688"
+def test_product_links_prefer_shop_pdp_over_view_product():
+    assert normalize_product_url("https://shop.tiktok.com/br/pdp/1732417183133045688") == "https://shop.tiktok.com/br/pdp/1732417183133045688"
+    assert normalize_product_url("1732417183133045688") == "https://www.tiktok.com/shop/pdp/1732417183133045688"
     with pytest.raises(ValueError, match="商品 ID"):
         normalize_product_url("https://shop.tiktok.com/br")
 
@@ -269,12 +269,13 @@ def test_detail_checkbox_requests_product_endpoint():
     ])
     result = pull(_request(keywords=["capinha"], max_items=10, with_details=True), poster=poster)
     assert [call["path"] for call in poster.calls] == ["/v1/run/tiktok_shop.search", "/v1/run/tiktok_shop.product"]
-    assert poster.calls[1]["body"]["url"] == "https://www.tiktok.com/view/product/1732417183133045601"
+    assert poster.calls[1]["body"]["url"] == "https://www.tiktok.com/shop/pdp/1732417183133045601"
     assert poster.calls[1]["body"]["region"] == "BR"
     product = result["products"][0]
     assert product["source_kind"] == "keyword"
-    assert product["image_url"] == "https://example.com/cover.jpg"
-    assert "https://example.com/2.jpg" in product["images"]
+    assert product["image_url"] == "https://example.com/2.jpg"
+    assert product["images"][0] == "https://example.com/2.jpg"
+    assert "https://example.com/cover.jpg" in product["images"]
     assert product["description"] == "Capa rígida azul"
     assert result["calls"][1]["actor"] == DETAIL_OP
 
@@ -339,6 +340,52 @@ def test_csv_and_latest_file_round_trip(tmp_path, monkeypatch):
     assert "48.28" in text
     assert "Camisa Brasil" in text
     assert "https://example.com/camisa.jpg" in text
+
+
+def test_detail_enrich_uses_search_url_and_parses_brl_gallery():
+    images = [f"https://example.com/gallery-{index}.jpg" for index in range(7)]
+    poster = FakePoster([
+        _live({"items": [{
+            "productId": "1732417183133045688",
+            "title": "Capa fosca",
+            "price": 10,
+            "currency": "BRL",
+            "image": "https://example.com/search-cover.jpg",
+            "url": "https://www.tiktok.com/shop/pdp/1732417183133045688",
+        }]}),
+        _live({
+            "productId": "1732417183133045688",
+            "title": "Capa fosca iPhone",
+            "price": "R$ 22,77",
+            "originalPrice": "",
+            "currency": "BRL",
+            "rating": 4.7,
+            "reviewCount": 33,
+            "soldCount": 210,
+            "sellerId": "7495123456789",
+            "sellerName": "Loja da Capa",
+            "sellerLocation": "São Paulo",
+            "category": "Capas",
+            "specifications": [{"name": "Cor", "value": "Azul"}],
+            "url": "https://www.tiktok.com/shop/pdp/1732417183133045688",
+            "images": images,
+        }, cost=0.00095),
+    ])
+    result = pull(_request(keywords=["capa"], max_items=10, with_details=True), poster=poster)
+    assert poster.calls[1]["body"]["url"] == "https://www.tiktok.com/shop/pdp/1732417183133045688"
+    assert poster.calls[1]["body"]["region"] == "BR"
+    product = result["products"][0]
+    assert product["price_brl"] == 22.77
+    assert product["price_cny"] == 27.55
+    assert product["price_max_brl"] is None
+    assert product["seller_name"] == "Loja da Capa"
+    assert product["rating"] == 4.7
+    assert product["sold_count"] == 210
+    assert product["image_url"] == images[0]
+    assert product["images"][:7] == images
+    assert "https://example.com/search-cover.jpg" in product["images"]
+    assert product["specifications"] == "Cor: Azul"
+    assert product["description"] == ""
 
 
 def test_docs_envelope_without_output_still_parses():

@@ -40,6 +40,7 @@ SHOP_PAGE_COST = Decimal("0.0012")
 SEARCH_LIMIT_MAX = 30
 SHOP_PAGE_SIZE = 20
 CANONICAL_PRODUCT_URL = "https://www.tiktok.com/view/product/{product_id}"
+SHOP_PDP_URL = "https://www.tiktok.com/shop/pdp/{product_id}"
 ANYAPI_STORE_URL = "https://www.tiktok.com/shop/store/{slug}/{seller_id}"
 FX_URL = "https://api.frankfurter.app/latest?from=BRL&to=CNY"
 
@@ -52,7 +53,7 @@ _PRODUCT_PAGE_RE = re.compile(r"/product/|/pdp/", re.I)
 CSV_HEADERS = [
     "商品ID", "标题", "链接", "价格BRL", "最低价BRL", "最高价BRL", "价格人民币", "汇率",
     "标价币种", "标价原值", "评分", "评论数", "销量", "近30天销量", "近30天GMV", "GMV币种",
-    "店铺ID", "店铺名", "类目", "主图", "展示图", "描述", "SKU", "来源", "Actor", "查询词",
+    "店铺ID", "店铺名", "类目", "主图", "展示图", "描述", "规格", "SKU", "来源", "Actor", "查询词",
 ]
 
 
@@ -217,6 +218,27 @@ def _desc_images(value: Any, depth: int = 0) -> list[str]:
     return found
 
 
+def _specifications_text(value: Any) -> str:
+    if value in (None, "", []):
+        return ""
+    if isinstance(value, str):
+        return _clean_text(value)
+    parts: list[str] = []
+    entries = value if isinstance(value, list) else [value]
+    for entry in entries:
+        if isinstance(entry, str):
+            text = _clean_text(entry)
+            if text:
+                parts.append(text)
+        elif isinstance(entry, dict):
+            name = _clean_text(entry.get("name") or entry.get("key") or entry.get("label") or "")
+            spec_value = _clean_text(entry.get("value") or entry.get("val") or "")
+            text = f"{name}: {spec_value}".strip(": ") if name or spec_value else ""
+            if text:
+                parts.append(text)
+    return "；".join(parts)
+
+
 def _product_images(item: dict[str, Any]) -> list[str]:
     gallery = _urls_from(item.get("images"))
     image = item.get("image")
@@ -225,7 +247,11 @@ def _product_images(item: dict[str, Any]) -> list[str]:
     details = _desc_images(item.get("product_desc"))
     details.extend(_desc_images(item.get("desc_blocks")))
     details.extend(_desc_images(item.get("desc_info")))
-    return _ordered_images(_main_image(item), gallery, details)
+    # AnyAPI 详情的 images[] 就是展示图，第一张当主图，后面的不能丢掉。
+    if gallery:
+        cover = _main_image(item)
+        return _ordered_images(gallery[0], gallery[1:], [cover] if cover else [], details)
+    return _ordered_images(_main_image(item), details)
 
 
 def _description_text(value: Any, depth: int = 0) -> str:
@@ -350,6 +376,7 @@ def _blank_product() -> dict[str, Any]:
         "image_url": "",
         "images": [],
         "description": "",
+        "specifications": "",
         "skus": [],
         "source_kind": "",
         "source_actor": "",
@@ -363,10 +390,32 @@ def _seller(item: dict[str, Any]) -> dict[str, Any]:
     return seller if isinstance(seller, dict) else {}
 
 
+def _is_tiktok_product_link(url: str) -> bool:
+    text = _clean_text(url)
+    parts = urlsplit(text)
+    if parts.scheme.lower() not in {"http", "https"} or "tiktok.com" not in (parts.netloc or "").lower():
+        return False
+    return bool(re.search(r"/(?:pdp|view/product|product)(?:/|$)", parts.path or "", re.I))
+
+
+def detail_request_url(product: dict[str, Any]) -> str:
+    """详情接口优先用搜索/店铺结果里已有的 TikTok 商品链接，否则用 shop/pdp/<id>。"""
+    current = _clean_text(product.get("url") or "")
+    if _is_tiktok_product_link(current):
+        return current
+    product_id = str(product.get("product_id") or "")
+    if re.fullmatch(r"\d{6,}", product_id):
+        return SHOP_PDP_URL.format(product_id=product_id)
+    if current:
+        return current
+    return CANONICAL_PRODUCT_URL.format(product_id=product_id)
+
+
 def _apply_identity(product: dict[str, Any]) -> None:
     product_id = _clean_text(product.get("product_id") or "")
-    if re.fullmatch(r"\d{6,}", product_id):
-        product["url"] = CANONICAL_PRODUCT_URL.format(product_id=product_id)
+    current = _clean_text(product.get("url") or "")
+    if re.fullmatch(r"\d{6,}", product_id) and not _is_tiktok_product_link(current):
+        product["url"] = SHOP_PDP_URL.format(product_id=product_id)
     product["product_id"] = product_id
 
 
@@ -436,19 +485,21 @@ def normalize_detail_row(item: dict[str, Any], *, product_url: str, rate: float)
     product["gmv_30d"] = _money(item.get("gmv_30d_amt"))
     product["gmv_currency"] = product["price_currency"] if product["gmv_30d"] is not None else ""
     product["seller_id"] = str(seller.get("seller_id") or item.get("sellerId") or "")
-    product["seller_name"] = _clean_text(seller.get("seller_name") or item.get("shopName") or "")
+    product["seller_name"] = _clean_text(seller.get("seller_name") or item.get("sellerName") or item.get("shopName") or item.get("seller_name") or "")
     product["category"] = _category_text(item.get("category"))
     images = _product_images(item)
     product["images"] = images
     product["image_url"] = images[0] if images else ""
     product["description"] = _description_text(item.get("product_desc") if item.get("product_desc") not in (None, "") else item.get("description") or item.get("desc"))
+    product["specifications"] = _specifications_text(item.get("specifications"))
     product["skus"] = _normalize_skus(item.get("skus"))
+    price_max = None if item.get("originalPrice") in (None, "") else _money(item.get("originalPrice"))
     product["source_kind"] = "detail"
     product["source_actor"] = DETAIL_OP
     product["source_query"] = product_url
     product["url"] = product_url
     _apply_identity(product)
-    return apply_fx(product, rate)
+    return apply_fx(product, rate, price_max=price_max)
 
 
 def normalize_store_row(item: dict[str, Any], *, source_id: str, shop_id: str, rate: float, shop_name: str = "") -> dict[str, Any]:
@@ -607,7 +658,10 @@ def extract_product_id(value: str) -> str:
 
 
 def normalize_product_url(value: str) -> str:
-    return CANONICAL_PRODUCT_URL.format(product_id=extract_product_id(value))
+    text = _clean_text(value)
+    if _is_tiktok_product_link(text):
+        return text
+    return SHOP_PDP_URL.format(product_id=extract_product_id(text))
 
 
 def normalize_product_urls(values: list[str]) -> tuple[list[str], list[str]]:
@@ -902,8 +956,12 @@ def _merge(rows: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> None:
                     if key in {"source_kind", "source_actor", "source_query"} and current.get("source_kind") not in {"", "detail"} and product.get("source_kind") == "detail":
                         continue
                     if key == "images":
-                        main = str(current.get("image_url") or product.get("image_url") or "")
-                        current["images"] = _ordered_images(main, current.get("images") or [], value)
+                        if product.get("source_kind") == "detail" and value:
+                            extras = [url for url in (current.get("images") or []) if url not in value]
+                            current["images"] = list(value) + extras
+                        else:
+                            main = str(current.get("image_url") or product.get("image_url") or "")
+                            current["images"] = _ordered_images(main, current.get("images") or [], value)
                         if current["images"]:
                             current["image_url"] = current["images"][0]
                         continue
@@ -1057,7 +1115,8 @@ def _enrich_with_details(poster: Callable[..., dict[str, Any]], products: list[d
     calls: list[dict[str, Any]] = []
     enriched = 0
     for product_id in targets:
-        rows, notes, fails, made = _pull_detail(poster, CANONICAL_PRODUCT_URL.format(product_id=product_id), request, budget)
+        target = next((row for row in products if str(row.get("product_id") or "") == product_id), {})
+        rows, notes, fails, made = _pull_detail(poster, detail_request_url(target), request, budget)
         _merge(products, rows)
         notices.extend(notes)
         errors.extend(fails)
@@ -1170,6 +1229,7 @@ def products_to_csv(products: list[dict[str, Any]]) -> bytes:
             _csv_cell(product.get("image_url")),
             " | ".join(product.get("images") or []),
             _csv_cell(product.get("description")),
+            _csv_cell(product.get("specifications")),
             _sku_brief(product.get("skus") or []),
             kind_labels.get(product.get("source_kind") or "", product.get("source_kind") or ""),
             _csv_cell(product.get("source_actor")),

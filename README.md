@@ -101,7 +101,7 @@ BRL_CNY_RATE=1.21
 
 - 店铺：数字 seller ID、带数字 ID 的店铺页，或 `https://vt.tiktok.com/XXXX/` 这类短链。短链的 HTTP 跳转会落到 `snssdk1180://ec/store?sellerId=<id>`，程序只解析这个地址里的 `sellerId`，不会再请求 App scheme，然后拼成 `https://www.tiktok.com/shop/store/shop/<sellerId>`。如果原链接已经是 `/store/<slug>/<id>`，就保留原来的 slug。只有名字、没有数字 ID 的店铺链接会被拒绝。
 - 关键词：巴西站搜索。可以填「标题需包含」，过滤发生在本地；这一次请求的费用不会因为滤掉几行而减少。
-- 单个商品：商品链接或商品 ID。会转成 `https://www.tiktok.com/view/product/<id>` 再请求详情。
+- 单个商品：商品链接或商品 ID。已有的 TikTok 商品链接会原样交给详情接口；只有数字 ID 时拼成 `https://www.tiktok.com/shop/pdp/<id>`。详情结果通常有多张展示图、评分、销量和店铺名，往往没有长描述。
 
 点拉取之前，页面按上面的单价显示预估花费。结果在表格里，可导出 CSV，最近一次也写在 `data/tiktok-shop/latest.json`。
 

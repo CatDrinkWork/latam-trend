@@ -126,10 +126,13 @@ function renderTable(products) {
     const main = item.image_url || gallery[0] || '';
     const rest = gallery.filter(url => url !== main);
     const thumb = (url, mainShot) => `<a class="${mainShot ? 'shop-main' : ''}" href="${escapeHtml(url)}" target="_blank" rel="noreferrer"><img class="shop-thumb${mainShot ? ' is-main' : ''}" src="${escapeHtml(url)}" alt="" loading="lazy" referrerpolicy="no-referrer"/>${mainShot ? '<span>主图</span>' : ''}</a>`;
+    const shown = rest.slice(0, 8);
+    const hidden = rest.length - shown.length;
     const img = main
-      ? `<div class="shop-gallery">${thumb(main, true)}${rest.slice(0, 5).map(url => thumb(url, false)).join('')}${rest.length > 5 ? `<span class="shop-sub">+${rest.length - 5}</span>` : ''}</div>`
+      ? `<div class="shop-gallery">${thumb(main, true)}${shown.map(url => thumb(url, false)).join('')}${hidden > 0 ? `<span class="shop-sub">共 ${gallery.length} 张，还有 ${hidden} 张</span>` : (gallery.length > 1 ? `<span class="shop-sub">共 ${gallery.length} 张</span>` : '')}</div>`
       : '';
     const desc = item.description ? `<span class="shop-desc">${escapeHtml(item.description)}</span>` : '';
+    const specs = item.specifications ? `<span class="shop-sub">规格：${escapeHtml(item.specifications)}</span>` : '';
     const skuNote = (item.skus || []).length ? `<span class="shop-sub">SKU ${(item.skus || []).length} 款</span>` : '';
     const shop = [item.seller_name, item.seller_id].filter(Boolean).join(' · ');
     const gmv = item.gmv_30d == null ? '—' : `${escapeHtml(item.gmv_currency || '')} ${money(item.gmv_30d)}`.trim();
@@ -138,7 +141,7 @@ function renderTable(products) {
       : escapeHtml(item.title || item.product_id || '未命名商品');
     return `<tr>
       <td>${img}</td>
-      <td><div class="shop-title">${title}</div><span class="shop-sub">${escapeHtml(item.product_id || '')}${item.source_query ? ` · ${escapeHtml(item.source_query)}` : ''}</span>${skuNote}${desc}</td>
+      <td><div class="shop-title">${title}</div><span class="shop-sub">${escapeHtml(item.product_id || '')}${item.source_query ? ` · ${escapeHtml(item.source_query)}` : ''}</span>${skuNote}${specs}${desc}</td>
       <td>${escapeHtml(price)}${range}</td>
       <td>${escapeHtml(cny)}</td>
       <td>${cellCount(item.rating)}</td>
@@ -249,7 +252,7 @@ refreshRate.addEventListener('click', async () => {
 runPull.addEventListener('click', async () => {
   if (!tokenConfigured) return;
   runPull.disabled = true;
-  runMessage.textContent = '正在拉取。Apify 可能需要几分钟，单个来源失败不会丢掉其它结果。';
+  runMessage.textContent = '正在拉取。AnyAPI 通常几秒到一两分钟，单个来源失败不会丢掉其它结果。';
   resultMessages.innerHTML = '';
   try {
     const response = await fetch('/api/tiktok-shop/pull', {
