@@ -924,10 +924,36 @@ class _Budget:
         self.known += value
 
 
+def _configured_environment() -> str:
+    key = settings.sendyx_api_key.strip()
+    if key.startswith("sdx_test_"):
+        return "sandbox"
+    if key.startswith("sdx_live_"):
+        return "live"
+    return ""
+
+
+def _environment_name(header: str) -> str:
+    raw = _clean_text(header).lower()
+    if raw in {"sandbox", "test"}:
+        return "sandbox"
+    if raw in {"live", "production", "prod"}:
+        return "live"
+    return _configured_environment()
+
+
 def _afford(budget: _Budget, cost: Decimal, label: str) -> str | None:
-    if budget.remaining + Decimal("0.0000001") < cost:
-        return f"{label}：剩余积分 {_usd(budget.remaining)} 不够再请求一次（0.10 积分）。"
-    return None
+    if budget.remaining + Decimal("0.0000001") >= cost:
+        return None
+    if budget.spent == 0:
+        return (
+            f"{label}：花费上限是 {_usd(budget.cap)} 积分，低于单次 0.10 积分，所以没有发出请求。"
+            "请把「花费上限（积分）」调到至少 0.10。这个上限按积分算，不是美元。这不是目录为空。"
+        )
+    return (
+        f"{label}：已用 {_usd(budget.spent)} 积分，剩余 {_usd(budget.remaining)} 积分，不够再请求一次（0.10 积分）。"
+        "已停止翻页。这不是目录为空。"
+    )
 
 
 def sendyx_get(path: str, params: dict[str, Any], timeout_seconds: int) -> dict[str, Any]:
@@ -951,34 +977,52 @@ def sendyx_get(path: str, params: dict[str, Any], timeout_seconds: int) -> dict[
     except Exception as error:
         raise TikTokShopCallError(f"Sendyx 请求失败：{error.__class__.__name__}") from error
     credits_header = response.headers.get("x-credits-cost")
-    if response.status_code in {401, 403}:
-        raise TikTokShopCallError("Sendyx 密钥无效或未授权。请检查 .env 里的 SENDYX_API_KEY，不要把密钥提交到仓库。")
-    if response.status_code == 402:
-        raise TikTokShopCallError("Sendyx 积分不足（HTTP 402）。请到 Sendyx 控制台购买积分后再试。")
+    environment = response.headers.get("x-sendyx-environment") or ""
     if response.status_code >= 400:
-        detail = ""
-        try:
-            payload = response.json()
-            detail = _clean_text(payload.get("message") or payload.get("error") or "")
-        except Exception:
-            detail = _clean_text(response.text[:180])
-        raise TikTokShopCallError(f"Sendyx 拒绝了请求（HTTP {response.status_code}）{('：' + detail) if detail else ''}。")
+        raise _sendyx_http_error(response, environment)
     try:
         payload = response.json()
     except Exception as error:
         raise TikTokShopCallError("Sendyx 返回的不是 JSON。") from error
     if not isinstance(payload, dict):
         raise TikTokShopCallError("Sendyx 返回格式无法识别。")
-    extra = {}
+    extra = {"_http_status": response.status_code}
     if credits_header not in (None, ""):
         extra["_credits"] = credits_header
     remaining = response.headers.get("x-credits-remaining")
     if remaining not in (None, ""):
         extra["_credits_remaining"] = remaining
-    environment = response.headers.get("x-sendyx-environment")
-    if environment:
-        extra["_environment"] = environment
-    return {**payload, **extra} if extra else payload
+    named = _environment_name(environment)
+    if named:
+        extra["_environment"] = named
+    return {**payload, **extra}
+
+
+def _sendyx_http_error(response, environment: str) -> TikTokShopCallError:
+    status = response.status_code
+    code = ""
+    message = ""
+    try:
+        payload = response.json()
+        if isinstance(payload, dict):
+            code = _clean_text(payload.get("error") or "")
+            message = _clean_text(payload.get("message") or "")
+    except Exception:
+        message = _clean_text(getattr(response, "text", "")[:180])
+    env = f" 环境 {environment}。" if environment else ""
+    if status in {401, 403}:
+        text = (
+            f"Sendyx HTTP {status} {code or 'invalid_credentials'}：密钥无效或未授权。"
+            f"请检查 .env 里的 SENDYX_API_KEY，不要把密钥提交到仓库。{env}"
+        )
+    elif status == 402:
+        text = (
+            f"Sendyx HTTP 402 {code or 'insufficient_credits'}：积分不足。{message}{env}"
+            "请到控制台购买积分后再试。这不是目录为空。"
+        )
+    else:
+        text = f"Sendyx HTTP {status} {code}：{message or '请求被拒绝'}。{env}"
+    return TikTokShopCallError(" ".join(text.split()))
 
 
 def _credits_of(payload: dict[str, Any]) -> Decimal:
@@ -1032,12 +1076,40 @@ def _merge(rows: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> None:
             index[product_id] = len(rows) - 1
 
 
-def _pull_pages(poster, path: str, params: dict[str, Any], request: PullRequest, budget: _Budget, label: str) -> tuple[list[dict[str, Any]], list[str], list[str], list[dict[str, Any]], str]:
+def _count_or_unknown(value: Any) -> str:
+    if isinstance(value, bool) or value in (None, ""):
+        return "未知"
+    try:
+        return str(int(value))
+    except (TypeError, ValueError):
+        return "未知"
+
+
+def _empty_catalog_note(label: str, *, kind: str, total: Any, total_pages: Any, environment: str) -> str:
+    pages = _count_or_unknown(total_pages)
+    count = _count_or_unknown(total)
+    if environment == "sandbox":
+        env = " 环境是 sandbox（X-Sendyx-Environment 或测试密钥）。测试目录只有 24 个虚构商品，真实关键词和真实店铺 ID 对不上。"
+    elif environment == "live":
+        env = " 环境是 live。"
+    else:
+        env = " 响应没有带 X-Sendyx-Environment，无法从这次结果区分 live 和测试密钥。"
+    if kind == "keyword":
+        hint = " search 只匹配目录商品名里的一段文字，大约比 TikTok 站内晚一天，不是站内实时搜索。可换更宽的词，例如 capa 或 capa iphone。"
+    else:
+        hint = " 店铺接口只返回该时间窗里卖出过的商品，空列表不是字段没映射上。短链里的 sellerId 和商品详情里的 shop.id 可能不是同一个数。"
+    return f"{label}：HTTP 200，data 为空，pagination.total={count}，totalPages={pages}。{hint}{env}"
+
+
+def _pull_pages(poster, path: str, params: dict[str, Any], request: PullRequest, budget: _Budget, label: str) -> dict[str, Any]:
     collected: list[dict[str, Any]] = []
     notices: list[str] = []
     errors: list[str] = []
     calls: list[dict[str, Any]] = []
-    shop_name = ""
+    http_status = None
+    total = None
+    total_pages = None
+    environment = _configured_environment()
     for page in range(1, _pages_for(request.max_items) + 1):
         if len(collected) >= request.max_items:
             break
@@ -1051,49 +1123,101 @@ def _pull_pages(poster, path: str, params: dict[str, Any], request: PullRequest,
         except TikTokShopCallError as error:
             errors.append(f"{label} 第 {page} 页：{error}")
             break
+        if not isinstance(payload, dict):
+            errors.append(f"{label} 第 {page} 页：Sendyx 返回格式无法识别。")
+            break
         charged = _credits_of(payload)
         budget.add(charged)
-        calls.append({"actor": path, "status": "SUCCEEDED", "cost_usd": float(charged), "summary": f"page={page}", "capped": False})
+        http_status = payload.get("_http_status") or 200
+        if payload.get("_environment"):
+            environment = str(payload.get("_environment"))
+        info = _pagination(payload)
+        if page == 1:
+            total = info.get("total")
+            total_pages = info.get("totalPages")
+        calls.append({
+            "actor": path,
+            "status": "SUCCEEDED",
+            "http_status": http_status,
+            "cost_usd": float(charged),
+            "summary": f"page={page} total={_count_or_unknown(info.get('total'))}",
+            "environment": environment,
+            "capped": False,
+        })
+        data = payload.get("data")
+        if data is not None and not isinstance(data, list):
+            keys = ", ".join(sorted(str(key) for key in payload.keys() if not str(key).startswith("_")))
+            errors.append(f"{label} 第 {page} 页：HTTP {http_status} 的 data 不是数组（响应字段：{keys}）。")
+            break
         rows = _list_rows(payload)
-        if not rows and page == 1:
-            notices.append(f"{label} 没有返回商品。")
         collected.extend(rows)
         meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
         if page == 1 and meta.get("dataUpTo"):
             notices.append(f"Sendyx 目录数据截至 {meta.get('dataUpTo')}，大约比 TikTok 站内晚一天，不是实时搜索页。")
-        info = _pagination(payload)
-        total_pages = info.get("totalPages")
+        page_count = info.get("totalPages")
         has_more = info.get("hasMore")
-        if isinstance(total_pages, int) and page >= total_pages:
+        if isinstance(page_count, int) and page >= page_count:
             break
         if has_more is False:
             break
         if len(rows) < PAGE_SIZE:
             break
-    return collected[: request.max_items], notices, errors, calls, shop_name
+    return {
+        "rows": collected[: request.max_items],
+        "notices": notices,
+        "errors": errors,
+        "calls": calls,
+        "http_status": http_status,
+        "total": total,
+        "total_pages": total_pages,
+        "environment": environment,
+    }
 
 
-def _pull_keyword(poster, keyword: str, request: PullRequest, budget: _Budget):
-    rows, notices, errors, calls, _name = _pull_pages(
-        poster, "/v1/products", {"search": keyword, "sortBy": request.sort_by}, request, budget, f"关键词「{keyword}」",
-    )
+def _products_from_rows(rows: list[dict[str, Any]], *, kind: str, query: str, request: PullRequest, operation: str, shop_id: str = "") -> tuple[list[dict[str, Any]], int]:
     products = []
-    scanned = 0
+    dropped = 0
     for item in rows:
-        product = normalize_sendyx_row(item, kind="keyword", query=keyword, rate=request.brl_cny_rate, operation=SEARCH_OP)
-        if not product["title"] and not product["product_id"]:
+        product = normalize_sendyx_row(item, kind=kind, query=query, rate=request.brl_cny_rate, operation=operation)
+        if shop_id and not product["seller_id"]:
+            product["seller_id"] = shop_id
+        if not product["product_id"] and not product["title"]:
+            dropped += 1
             continue
-        scanned += 1
-        if not title_matches(product["title"], request.title_contains):
+        if kind == "keyword" and not title_matches(product["title"], request.title_contains):
             continue
         products.append(product)
         if len(products) >= request.max_items:
             break
-    if request.title_contains and scanned and not products:
-        notices.append(f"关键词「{keyword}」返回了 {scanned} 条，但没有标题包含「{request.title_contains}」的商品。")
-    for call in calls:
+    return products, dropped
+
+
+def _pull_keyword(poster, keyword: str, request: PullRequest, budget: _Budget):
+    label = f"关键词「{keyword}」"
+    batch = _pull_pages(
+        poster, "/v1/products", {"search": keyword, "sortBy": request.sort_by}, request, budget, label,
+    )
+    products, dropped = _products_from_rows(batch["rows"], kind="keyword", query=keyword, request=request, operation=SEARCH_OP)
+    notices = list(batch["notices"])
+    errors = list(batch["errors"])
+    scanned = sum(1 for item in batch["rows"] if str(item.get("id") or item.get("productId") or item.get("name") or item.get("title") or ""))
+    if request.title_contains and scanned and not products and not dropped:
+        notices.append(f"关键词「{keyword}」返回了 {scanned} 条，但没有标题包含「{request.title_contains}」的商品。是标题过滤把结果清掉了，不是接口 0 条。")
+    elif dropped and not products:
+        errors.append(f"关键词「{keyword}」返回了 {dropped} 条，但没有 id 也没有标题，没法放进表格。")
+    elif not products and not errors and batch["calls"]:
+        notices.append(_empty_catalog_note(
+            label, kind="keyword", total=batch["total"], total_pages=batch["total_pages"], environment=batch["environment"],
+        ))
+    for call in batch["calls"]:
         call["actor"] = SEARCH_OP
-    return products, notices, errors, calls
+    return products, notices, errors, batch["calls"]
+
+
+def _shop_id_note(shop_input: str, shop_id: str) -> str:
+    if _clean_text(shop_input) == shop_id:
+        return f"店铺实际请求的 ID 是 {shop_id}。"
+    return f"店铺实际请求的 ID 是 {shop_id}（由「{shop_input}」解析出的 sellerId）。"
 
 
 def _pull_store(poster, shop_input: str, request: PullRequest, budget: _Budget):
@@ -1101,18 +1225,43 @@ def _pull_store(poster, shop_input: str, request: PullRequest, budget: _Budget):
         shop_id = resolve_shop_id(shop_input)
     except ValueError as error:
         return [], [], [str(error)], []
-    rows, notices, errors, calls, _name = _pull_pages(
-        poster, f"/v1/shops/{shop_id}/products", {"window": request.shop_window}, request, budget, f"店铺 {shop_id}",
+    label = f"店铺 {shop_id}"
+    notices = [_shop_id_note(shop_input, shop_id)]
+    batch = _pull_pages(
+        poster, f"/v1/shops/{shop_id}/products", {"window": request.shop_window}, request, budget, label,
     )
-    products = []
-    for item in rows:
-        product = normalize_sendyx_row(item, kind="store", query=shop_id, rate=request.brl_cny_rate, operation=SHOP_OP)
-        if not product["seller_id"]:
-            product["seller_id"] = shop_id
-        if product["title"] or product["product_id"]:
-            products.append(product)
-        if len(products) >= request.max_items:
-            break
+    products, dropped = _products_from_rows(
+        batch["rows"], kind="store", query=shop_id, request=request, operation=SHOP_OP, shop_id=shop_id,
+    )
+    notices.extend(batch["notices"])
+    errors = list(batch["errors"])
+    calls = list(batch["calls"])
+    if dropped and not products:
+        errors.append(f"店铺 {shop_id} 返回了 {dropped} 条，但没有 id 也没有标题，没法放进表格。")
+    elif not products and not errors and batch["calls"] and request.shop_window == 30:
+        notices.append(
+            f"店铺 {shop_id} 在 window=30 没有销量商品（HTTP 200，pagination.total={_count_or_unknown(batch['total'])}，totalPages={_count_or_unknown(batch['total_pages'])}）。"
+            "已自动再用 window=90 查一次。这个接口只含该时间窗里卖出过的商品，空列表不是解析错误。"
+        )
+        wider = _pull_pages(
+            poster, f"/v1/shops/{shop_id}/products", {"window": 90}, request, budget, f"店铺 {shop_id}（90 天）",
+        )
+        products, dropped = _products_from_rows(
+            wider["rows"], kind="store", query=shop_id, request=request, operation=SHOP_OP, shop_id=shop_id,
+        )
+        notices.extend(wider["notices"])
+        errors.extend(wider["errors"])
+        calls.extend(wider["calls"])
+        if products:
+            notices.append(f"window=90 返回了 {len(products)} 条。近 30 天窗口里没有销量。")
+        elif not errors:
+            notices.append(_empty_catalog_note(
+                f"店铺 {shop_id}（window=90）", kind="store", total=wider["total"], total_pages=wider["total_pages"], environment=wider["environment"] or batch["environment"],
+            ))
+    elif not products and not errors and batch["calls"]:
+        notices.append(_empty_catalog_note(
+            f"{label}（window={request.shop_window}）", kind="store", total=batch["total"], total_pages=batch["total_pages"], environment=batch["environment"],
+        ))
     for call in calls:
         call["actor"] = SHOP_OP
     return products, notices, errors, calls
@@ -1215,6 +1364,9 @@ def pull(request: PullRequest, *, client: Any = None, poster: Callable[..., dict
         notices.extend(notes)
         errors.extend(fails)
         calls.extend(made)
+    environments = {str(call.get("environment") or "") for call in calls}
+    if _configured_environment() == "sandbox" or "sandbox" in environments:
+        notices.insert(0, "这次走的是 Sendyx 测试环境（sandbox）。测试目录只有 24 个虚构商品，像 capinha 这样的真实词和真实店铺 ID 都会是 0 条。查巴西站目录请换 sdx_live_ 密钥。")
     return {
         "ok": not errors or bool(products),
         "market": "BR",

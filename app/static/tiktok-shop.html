@@ -27,10 +27,10 @@
       </div>
       <span class="generated-at">每行一个，也可逗号分隔</span>
     </div>
-    <p class="collector-note">这是 Sendyx 商品目录，数据大约比 TikTok 站内晚一天，不是站内实时搜索。关键词走 GET /v1/products，每页固定 10 条、最多 50 页，每页 0.10 积分。店铺走 GET /v1/shops/{数字ID}/products，只含该时间窗里有销量的商品。短链会解析出 sellerId 再当作店铺 ID。</p>
+    <p class="collector-note">这是 Sendyx 商品目录，大约比 TikTok 站内晚一天，不是站内实时搜索。关键词的 search 只匹配目录商品名里的一段文字，capinha 搜不到可以换 capa 或 capa iphone。店铺只返回所选时间窗里卖出过的商品；30 天为 0 时会自动再查 90 天。短链解析出的 sellerId 和商品上的 shop.id 可能不是同一个数。测试密钥只有 24 个虚构商品，真实词和真实店铺都会是 0 条。花费上限按积分计，至少 0.10。</p>
     <div class="shop-form">
       <label>店铺 ID / 链接<textarea id="shop-input" placeholder="7495…&#10;https://vt.tiktok.com/XXXX/"></textarea></label>
-      <label>巴西站关键词<textarea id="keyword-input" placeholder="camisa&#10;moletom"></textarea></label>
+      <label>巴西站关键词<textarea id="keyword-input" placeholder="capa&#10;capa iphone"></textarea></label>
       <label class="shop-span">单个商品（可选，商品链接或商品 ID）<textarea id="product-input" placeholder="https://shop.tiktok.com/br/pdp/1732… 或直接填商品 ID"></textarea></label>
       <div class="shop-controls shop-span">
         <label>每个来源最多条数<input id="max-items" type="number" min="1" max="500" value="10"/></label>
@@ -55,9 +55,9 @@
       <span id="run-message" class="muted"></span>
     </div>
     <div class="cost-box">
-      <div><span>预估花费</span><strong id="estimate-value">US$ 0.00</strong></div>
+      <div><span>预估花费</span><strong id="estimate-value">0.00 积分</strong></div>
       <div><span>实际花费</span><strong id="actual-value">—</strong></div>
-      <div><span>花费上限</span><strong id="cap-value">US$ 1.00</strong></div>
+      <div><span>花费上限（积分）</span><strong id="cap-value">5.00 积分</strong></div>
       <div><span>汇率</span><strong id="rate-value">1.21</strong></div>
     </div>
     <ul id="estimate-lines" class="cost-lines"></ul>
@@ -80,9 +80,9 @@
         <tbody id="result-body"></tbody>
       </table>
     </div>
-    <p id="result-empty" class="shop-empty">还没有结果。填好条件后点「开始拉取」。</p>
+    <p id="result-empty" class="shop-empty">还没有结果。填好条件后点「开始拉取」。若拉取后仍是 0 条，上方会写出 HTTP 状态、pagination.total、店铺 ID 和密钥环境。</p>
   </section>
 </main>
-<script src="/static/tiktok-shop.js?v=20261107-sendyx2"></script>
+<script src="/static/tiktok-shop.js?v=20261107-empty"></script>
 </body>
 </html>

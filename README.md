@@ -92,7 +92,7 @@ BRL_CNY_RATE=1.21
 
 `SENDYX_API_KEY` 是 [Sendyx Data API](https://developers.sendyx.com/docs/en) 的密钥，请求头使用 `Authorization: Bearer <SENDYX_API_KEY>`。`SENDYX_MAX_CREDITS` 是这一次拉取的积分上限。`SENDYX_CREDIT_BRL` 只用来把积分估成雷亚尔（默认 1 积分约 R$0.60，套餐不同就改这个数）。`BRL_CNY_RATE` 是商品价格的雷亚尔兑人民币。
 
-这是 Sendyx 商品目录，`meta.dataUpTo` 大约比 TikTok 站内晚一天，不是站内实时搜索。测试密钥 `sdx_test_` 走同一套接口且不扣积分。`GET /v1/account/usage` 免费，用来看剩余积分。
+这是 Sendyx 商品目录，`meta.dataUpTo` 大约比 TikTok 站内晚一天，不是站内实时搜索。`search` 只匹配商品名里的一段文字，覆盖不到的词（例如 `capinha`）会是 HTTP 200 且 `pagination.total=0`。店铺接口只含该时间窗里卖出过的商品；默认 30 天为 0 时会再查 90 天。短链解析出的 `sellerId` 必须原样当作店铺 ID，它和商品上的 `shop.id` 可能不同。测试密钥 `sdx_test_` 只有 24 个虚构商品，真实词和真实店铺都会是 0 条，且不扣积分。花费上限按积分计，低于 0.10 不会发请求。`GET /v1/account/usage` 免费，用来看剩余积分。
 
 每次列表或详情 **0.10 积分**（1 积分 = 10 次，约 R$0.06/次，以套餐为准）：
 

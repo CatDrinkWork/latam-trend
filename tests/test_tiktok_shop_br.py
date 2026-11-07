@@ -48,13 +48,22 @@ def _request(**payload):
     return parse_request(payload)
 
 
-def _page(items, *, page=1, total_pages=1, credits="0.10"):
-    return {
+def _page(items, *, page=1, total_pages=1, total=None, credits="0.10", environment=""):
+    payload = {
         "data": items,
-        "pagination": {"page": page, "pageSize": 10, "total": len(items), "totalPages": total_pages},
+        "pagination": {
+            "page": page,
+            "pageSize": 10,
+            "total": len(items) if total is None else total,
+            "totalPages": total_pages,
+        },
         "meta": {"currency": "BRL"},
         "_credits": credits,
+        "_http_status": 200,
     }
+    if environment:
+        payload["_environment"] = environment
+    return payload
 
 
 def test_short_link_stops_before_the_app_scheme():
@@ -69,6 +78,10 @@ def test_short_link_stops_before_the_app_scheme():
     final = follow_http_until_app_scheme("https://vt.tiktok.com/ZSAb1/", getter=getter)
     assert final == "snssdk1180://ec/store?sellerId=7495123456789&region=br"
     assert all(not item.startswith("snssdk") for item in seen)
+
+
+def test_seller_id_from_store_scheme_is_kept():
+    assert resolve_shop_id("snssdk1180://ec/store?sellerId=7494398900662797453") == "7494398900662797453"
 
 
 def test_shop_id_from_short_link(monkeypatch):
@@ -262,6 +275,72 @@ def test_sendyx_402_reports_insufficient_credits(monkeypatch):
     monkeypatch.setattr("httpx.Client", Client)
     with pytest.raises(TikTokShopCallError, match="积分不足"):
         sendyx_get("/v1/products", {"region": "BR"}, 15)
+
+
+def test_empty_keyword_explains_http_200_not_a_mapping_bug():
+    poster = FakePoster([_page([], total=0, total_pages=0, environment="sandbox")])
+    result = pull(_request(keywords=["capinha"]), poster=poster)
+    assert result["count"] == 0
+    text = " ".join(result["notices"])
+    assert "HTTP 200" in text
+    assert "pagination.total=0" in text
+    assert "totalPages=0" in text
+    assert "sandbox" in text
+    assert "capa iphone" in text
+    assert result["errors"] == []
+
+
+def test_shop_window_30_empty_retries_90_and_names_the_id():
+    poster = FakePoster([
+        _page([], total=0, total_pages=0),
+        _page([{"id": "1731916815699052495", "name": "Capa"}], total=1, total_pages=1),
+    ])
+    result = pull(_request(shops=["7494398900662797453"], shop_window=30), poster=poster)
+    assert [call["params"]["window"] for call in poster.calls] == [30, 90]
+    assert result["count"] == 1
+    joined = " ".join(result["notices"])
+    assert "7494398900662797453" in joined
+    assert "window=90" in joined
+
+
+def test_shop_with_rows_does_not_widen_the_window():
+    poster = FakePoster([_page([{"id": "1731916815699052495", "name": "Capa"}], total=1, total_pages=1)])
+    result = pull(_request(shops=["7494192908227806696"], shop_window=30), poster=poster)
+    assert len(poster.calls) == 1
+    assert poster.calls[0]["params"]["window"] == 30
+    assert result["count"] == 1
+
+
+def test_credit_cap_below_one_call_is_an_error():
+    poster = FakePoster([_page([{"id": "1731916815699052495", "name": "Capa"}])])
+    result = pull(_request(keywords=["capinha"], max_charge_usd="0.05"), poster=poster)
+    assert poster.calls == []
+    assert result["products"] == []
+    assert any("花费上限" in error and "不是目录为空" in error for error in result["errors"])
+    assert not any("HTTP 200" in note for note in result["notices"])
+
+
+def test_keyword_keeps_a_row_that_only_has_an_id():
+    poster = FakePoster([_page([{"id": "1731916815699052495"}], total=1, total_pages=1)])
+    result = pull(_request(keywords=["capa"]), poster=poster)
+    assert result["count"] == 1
+    assert result["products"][0]["product_id"] == "1731916815699052495"
+    assert result["products"][0]["title"] == ""
+
+
+def test_title_filter_is_named_when_it_clears_the_page():
+    poster = FakePoster([_page([{"id": "1731916815699052495", "name": "Capa fosca"}], total=1, total_pages=1)])
+    result = pull(_request(keywords=["capa"], title_contains="iphone"), poster=poster)
+    assert result["count"] == 0
+    assert any("标题过滤" in note for note in result["notices"])
+
+
+def test_http_401_stays_an_error():
+    poster = FakePoster([TikTokShopCallError("Sendyx HTTP 401 invalid_credentials：密钥无效或未授权。")])
+    result = pull(_request(keywords=["capinha"]), poster=poster)
+    assert any("HTTP 401" in error for error in result["errors"])
+    assert not any("HTTP 200" in note for note in result["notices"])
+    assert result["products"] == []
 
 
 def test_sort_and_shop_window_are_sent():

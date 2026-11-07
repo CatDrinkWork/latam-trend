@@ -173,7 +173,7 @@ function setExports(enabled) {
 
 async function refreshEstimate() {
   if (!hasInput()) {
-    estimateValue.textContent = 'US$ 0.00';
+    estimateValue.textContent = '0.00 积分';
     estimateLines.innerHTML = '';
     estimateNote.textContent = '填写店铺、关键词或商品后显示预估。Sendyx 每次列表或详情 0.10 积分，每页固定 10 条。';
     return;
@@ -235,8 +235,16 @@ function showResult(result) {
   renderCosts(result.estimate || { estimate_usd: result.estimate_usd, cap_usd: result.cap_usd, lines: [], note: '' }, result);
   setExports((result.products || []).length > 0);
   const when = result.fetched_at ? `，${result.fetched_at}` : '';
-  if (result.empty) {
-    runMessage.textContent = `拉取结束，没有商品${when}。`;
+  const failed = (result.errors || []).length > 0;
+  if (!(result.products || []).length) {
+    resultEmpty.textContent = failed
+      ? '这次没有商品。上方红字是请求失败或积分上限，不是字段没对上。'
+      : '这次目录返回 0 条。上方黄字有 HTTP 状态、pagination.total、实际店铺 ID 和密钥环境。';
+  }
+  if (result.empty && failed) {
+    runMessage.textContent = result.errors[0];
+  } else if (result.empty) {
+    runMessage.textContent = `拉取结束，目录 0 条${when}。请看上方说明。`;
   } else {
     runMessage.textContent = `拉取结束，${result.count || 0} 条${when}。`;
   }
