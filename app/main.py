@@ -15,7 +15,7 @@ from .scheduler import start_scheduler
 from .settings import settings
 from .sources import MARKET_DEFAULTS, load_manual_imports, load_source_config, normalize_market, public_marketplace_config, public_page_config, save_public_marketplace_config, save_public_page_config
 from .storage import Storage
-from .tiktok_shop_br import TikTokShopCallError, TikTokShopConfigError, enrich_saved_product, estimate_pull, load_latest, parse_request, products_to_csv, public_config, pull as pull_tiktok_shop, save_latest
+from .tiktok_shop_br import TikTokShopCallError, TikTokShopConfigError, account_usage, enrich_saved_product, estimate_pull, load_latest, parse_request, products_to_csv, public_config, pull as pull_tiktok_shop, save_latest
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -394,6 +394,15 @@ def latest_report():
 @app.post("/api/research/run")
 def run_now(offline: bool = False, market: str = "MX"):
     return run_research(offline=offline, market=normalize_market(market), persist=not offline).to_dict()
+
+@app.get("/api/tiktok-shop/usage")
+def tiktok_shop_usage():
+    try:
+        return account_usage()
+    except TikTokShopConfigError:
+        return {"configured": False, "credits_remaining": None, "environment": ""}
+    except TikTokShopCallError as error:
+        return {"configured": True, "credits_remaining": None, "environment": "", "error": str(error)}
 
 @app.get("/api/tiktok-shop/config")
 def tiktok_shop_config(live_rate: bool = False):

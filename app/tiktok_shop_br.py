@@ -82,6 +82,8 @@ class PullRequest:
     max_charge_usd: Decimal
     timeout_seconds: int
     with_details: bool = False
+    sort_by: str = "revenue"
+    shop_window: int = 30
 
 
 def _flag(value: Any) -> bool:
@@ -763,7 +765,16 @@ def parse_request(payload: dict[str, Any] | None) -> PullRequest:
         raise ValueError("BRL→人民币汇率需要是大于 0 且不超过 100 的数字。")
     cap = _decimal(payload.get("max_charge_usd"), Decimal(str(settings.tiktok_shop_max_credits)))
     if cap <= 0 or cap > Decimal("100"):
-        raise ValueError("花费上限需大于 0 且不超过 100 美元。")
+        raise ValueError("花费上限需大于 0 且不超过 100 积分。")
+    sort_by = _clean_text(payload.get("sort_by") or "revenue") or "revenue"
+    if sort_by not in {"revenue", "sales", "revenue30d", "sales30d", "acceleration", "revenuePerCreator", "commission"}:
+        sort_by = "revenue"
+    try:
+        shop_window = int(payload.get("shop_window") or 30)
+    except (TypeError, ValueError):
+        shop_window = 30
+    if shop_window not in {7, 30, 90}:
+        shop_window = 30
     timeout = max(15, int(settings.tiktok_shop_timeout_seconds))
     return PullRequest(
         shops=shops,
@@ -777,6 +788,8 @@ def parse_request(payload: dict[str, Any] | None) -> PullRequest:
         max_charge_usd=cap.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP),
         timeout_seconds=timeout,
         with_details=_flag(payload.get("with_details")),
+        sort_by=sort_by,
+        shop_window=shop_window,
     )
 
 
@@ -831,7 +844,7 @@ def public_config(*, live_rate: bool = False) -> dict[str, Any]:
             "max_page": MAX_PAGE,
             "credit_brl": settings.sendyx_credit_brl,
         },
-        "pricing_note": "Sendyx 每次列表或详情 0.10 积分（1 积分 = 10 次）。套餐不同，页面按 1 积分约 R$0.60 估算，约 R$0.06/次。页大小固定 10，最多 50 页。",
+        "pricing_note": "这是 Sendyx 商品目录，数据大约比 TikTok 站内晚一天，不是站内实时搜索。每次列表或详情 0.10 积分（1 积分 = 10 次）。套餐不同，页面按 1 积分约 R$0.60 估算，约 R$0.06/次。页大小固定 10，最多 50 页。测试密钥 sdx_test_ 不扣积分。",
     }
 
 
@@ -956,9 +969,16 @@ def sendyx_get(path: str, params: dict[str, Any], timeout_seconds: int) -> dict[
         raise TikTokShopCallError("Sendyx 返回的不是 JSON。") from error
     if not isinstance(payload, dict):
         raise TikTokShopCallError("Sendyx 返回格式无法识别。")
+    extra = {}
     if credits_header not in (None, ""):
-        payload = {**payload, "_credits": credits_header}
-    return payload
+        extra["_credits"] = credits_header
+    remaining = response.headers.get("x-credits-remaining")
+    if remaining not in (None, ""):
+        extra["_credits_remaining"] = remaining
+    environment = response.headers.get("x-sendyx-environment")
+    if environment:
+        extra["_environment"] = environment
+    return {**payload, **extra} if extra else payload
 
 
 def _credits_of(payload: dict[str, Any]) -> Decimal:
@@ -1038,6 +1058,9 @@ def _pull_pages(poster, path: str, params: dict[str, Any], request: PullRequest,
         if not rows and page == 1:
             notices.append(f"{label} 没有返回商品。")
         collected.extend(rows)
+        meta = payload.get("meta") if isinstance(payload.get("meta"), dict) else {}
+        if page == 1 and meta.get("dataUpTo"):
+            notices.append(f"Sendyx 目录数据截至 {meta.get('dataUpTo')}，大约比 TikTok 站内晚一天，不是实时搜索页。")
         info = _pagination(payload)
         total_pages = info.get("totalPages")
         has_more = info.get("hasMore")
@@ -1052,7 +1075,7 @@ def _pull_pages(poster, path: str, params: dict[str, Any], request: PullRequest,
 
 def _pull_keyword(poster, keyword: str, request: PullRequest, budget: _Budget):
     rows, notices, errors, calls, _name = _pull_pages(
-        poster, "/v1/products", {"search": keyword, "sortBy": "revenue"}, request, budget, f"关键词「{keyword}」",
+        poster, "/v1/products", {"search": keyword, "sortBy": request.sort_by}, request, budget, f"关键词「{keyword}」",
     )
     products = []
     scanned = 0
@@ -1079,7 +1102,7 @@ def _pull_store(poster, shop_input: str, request: PullRequest, budget: _Budget):
     except ValueError as error:
         return [], [], [str(error)], []
     rows, notices, errors, calls, _name = _pull_pages(
-        poster, f"/v1/shops/{shop_id}/products", {"window": 30}, request, budget, f"店铺 {shop_id}",
+        poster, f"/v1/shops/{shop_id}/products", {"window": request.shop_window}, request, budget, f"店铺 {shop_id}",
     )
     products = []
     for item in rows:
@@ -1213,6 +1236,24 @@ def pull(request: PullRequest, *, client: Any = None, poster: Callable[..., dict
         "store_actor": STORE_SOURCES.get(request.store_source, STORE_SOURCES["sendyx"])["operation"],
         "calls": calls,
         "fetched_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def account_usage(*, poster: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
+    """GET /v1/account/usage，文档写明免费，用来看剩余积分。"""
+    if poster is None and not settings.sendyx_api_key.strip():
+        return {"configured": False, "credits_remaining": None, "environment": ""}
+    send = poster or sendyx_get
+    payload = send("/v1/account/usage", {}, max(15, int(settings.tiktok_shop_timeout_seconds)))
+    remaining = payload.get("_credits_remaining")
+    body = payload.get("data") if isinstance(payload.get("data"), dict) else payload
+    if remaining in (None, "") and isinstance(body, dict):
+        remaining = body.get("creditsRemaining") or body.get("remaining") or body.get("balance")
+    return {
+        "configured": True,
+        "credits_remaining": remaining,
+        "environment": payload.get("_environment") or "",
+        "free": True,
     }
 
 

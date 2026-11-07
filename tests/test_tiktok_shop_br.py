@@ -147,6 +147,7 @@ def test_keyword_pages_until_max_items():
     assert poster.calls[0]["params"]["region"] == "BR"
     assert poster.calls[0]["params"]["pageSize"] == 10
     assert poster.calls[0]["params"]["search"] == "capa"
+    assert poster.calls[0]["params"]["sortBy"] == "revenue"
     assert result["count"] == 11
     assert result["products"][0]["price_brl"] == 10
     assert result["actual_cost_usd"] == float(CREDIT_PER_REQUEST * 2)
@@ -184,6 +185,7 @@ def test_store_numeric_id_requests_shop_products(monkeypatch):
     result = pull(_request(shops=["https://vt.tiktok.com/ZSAb1/"], max_items=10), poster=poster)
     assert poster.calls[0]["path"] == "/v1/shops/7495123456789/products"
     assert poster.calls[0]["params"]["window"] == 30
+    assert poster.calls[0]["params"]["pageSize"] == 10
     assert result["products"][0]["seller_name"] == "Loja"
     assert result["products"][0]["price_brl"] == 19.9
     assert result["calls"][0]["actor"] == SHOP_OP
@@ -260,6 +262,33 @@ def test_sendyx_402_reports_insufficient_credits(monkeypatch):
     monkeypatch.setattr("httpx.Client", Client)
     with pytest.raises(TikTokShopCallError, match="积分不足"):
         sendyx_get("/v1/products", {"region": "BR"}, 15)
+
+
+def test_sort_and_shop_window_are_sent():
+    poster = FakePoster([_page([], total_pages=1), _page([], total_pages=1)])
+    pull(_request(keywords=["capa"], shops=["7495123456789"], sort_by="sales30d", shop_window=7, max_items=10), poster=poster)
+    shop = next(call for call in poster.calls if call["path"].startswith("/v1/shops/"))
+    keyword = next(call for call in poster.calls if call["path"] == "/v1/products")
+    assert shop["params"]["window"] == 7
+    assert keyword["params"]["sortBy"] == "sales30d"
+    assert keyword["params"]["pageSize"] == 10
+
+
+def test_account_usage_is_free_balance_lookup():
+    seen = {}
+
+    def poster(path, params, timeout):
+        seen["path"] = path
+        seen["params"] = params
+        return {"_credits_remaining": "4.90", "_environment": "sandbox", "data": {}}
+
+    from app.tiktok_shop_br import account_usage
+    result = account_usage(poster=poster)
+    assert seen["path"] == "/v1/account/usage"
+    assert seen["params"] == {}
+    assert result["credits_remaining"] == "4.90"
+    assert result["environment"] == "sandbox"
+    assert result["free"] is True
 
 
 def test_pull_requires_sendyx_key(monkeypatch):

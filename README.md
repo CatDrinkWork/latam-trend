@@ -92,6 +92,8 @@ BRL_CNY_RATE=1.21
 
 `SENDYX_API_KEY` 是 [Sendyx Data API](https://developers.sendyx.com/docs/en) 的密钥，请求头使用 `Authorization: Bearer <SENDYX_API_KEY>`。`SENDYX_MAX_CREDITS` 是这一次拉取的积分上限。`SENDYX_CREDIT_BRL` 只用来把积分估成雷亚尔（默认 1 积分约 R$0.60，套餐不同就改这个数）。`BRL_CNY_RATE` 是商品价格的雷亚尔兑人民币。
 
+这是 Sendyx 商品目录，`meta.dataUpTo` 大约比 TikTok 站内晚一天，不是站内实时搜索。测试密钥 `sdx_test_` 走同一套接口且不扣积分。`GET /v1/account/usage` 免费，用来看剩余积分。
+
 每次列表或详情 **0.10 积分**（1 积分 = 10 次，约 R$0.06/次，以套餐为准）：
 
 - 关键词 `GET /v1/products?region=BR&search=…`：`page` 从 1 到 50，`pageSize` 固定 10。拉到条数上限、最后一页或积分上限就停。

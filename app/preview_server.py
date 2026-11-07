@@ -11,7 +11,7 @@ from .netinfo import access_lines
 from .research import run_research
 from .settings import settings
 from .sources import MARKET_DEFAULTS, load_source_config, normalize_market, public_marketplace_config, public_page_config, save_public_marketplace_config, save_public_page_config
-from .tiktok_shop_br import TikTokShopCallError, TikTokShopConfigError, enrich_saved_product, estimate_pull, load_latest, parse_request, products_to_csv, public_config, pull as pull_tiktok_shop, save_latest
+from .tiktok_shop_br import TikTokShopCallError, TikTokShopConfigError, account_usage, enrich_saved_product, estimate_pull, load_latest, parse_request, products_to_csv, public_config, pull as pull_tiktok_shop, save_latest
 from .storage import Storage
 
 ROOT = Path(__file__).parent
@@ -52,6 +52,12 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(settings.ai_artwork_dir / Path(parsed.path.removeprefix("/ai-artwork/")).name, "image/png")
         if parsed.path == "/tiktok-shop":
             return self._file(ROOT / "static" / "tiktok-shop.html", "text/html; charset=utf-8")
+        if parsed.path == "/api/tiktok-shop/usage":
+            try:
+                payload = account_usage()
+            except TikTokShopCallError as error:
+                payload = {"configured": True, "credits_remaining": None, "error": str(error)}
+            return self._send(200, json.dumps(payload, ensure_ascii=False))
         if parsed.path == "/api/tiktok-shop/config":
             live = parse_qs(parsed.query).get("live_rate", ["false"])[0].lower() in {"1", "true", "yes"}
             return self._send(200, json.dumps(public_config(live_rate=live), ensure_ascii=False))

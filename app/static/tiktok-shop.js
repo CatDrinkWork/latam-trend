@@ -63,7 +63,9 @@ function payload() {
     title_contains: titleContains.value,
     brl_cny_rate: Number(fxRate.value || 0),
     max_charge_usd: Number(maxCharge.value || 0),
-    with_details: Boolean(document.querySelector('#with-details')?.checked)
+    with_details: Boolean(document.querySelector('#with-details')?.checked),
+    sort_by: document.querySelector('#sort-by')?.value || 'revenue',
+    shop_window: Number(document.querySelector('#shop-window')?.value || 30)
   };
 }
 
@@ -341,6 +343,14 @@ resultBody?.addEventListener('click', async (event) => {
 });
 
 document.querySelector('#with-details')?.addEventListener('change', scheduleEstimate);
+document.querySelector('#sort-by')?.addEventListener('change', scheduleEstimate);
+document.querySelector('#shop-window')?.addEventListener('change', scheduleEstimate);
+fetch('/api/tiktok-shop/usage').then(response => response.ok ? response.json() : null).then(usage => {
+  if (!usage?.configured || usage.credits_remaining == null || usage.credits_remaining === '') return;
+  const where = usage.environment === 'sandbox' ? '测试密钥，不扣积分。' : '';
+  tokenBanner.hidden = false;
+  tokenBanner.textContent = `Sendyx 剩余 ${usage.credits_remaining} 积分。目录大约比 TikTok 站内晚一天，不是实时搜索。${where}`;
+}).catch(() => {});
 [shopInput, keywordInput, productInput, maxItems, titleContains, maxCharge, fxRate].forEach(element => {
   element.addEventListener('input', () => {
     if (element === fxRate) fxRate.dataset.touched = '1';
