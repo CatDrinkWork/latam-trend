@@ -83,25 +83,28 @@ Instagram、TikTok 和销售平台只允许通过授权接口、第三方合规�
 在 `.env` 里配置下面几项。密钥只放在本机，不要写进代码，也不要提交到仓库：
 
 ```env
-ANYAPI_KEY=
-TIKTOK_SHOP_MAX_CHARGE_USD=1
+SENDYX_API_KEY=
+SENDYX_MAX_CREDITS=5
+SENDYX_CREDIT_BRL=0.60
 TIKTOK_SHOP_TIMEOUT_SECONDS=60
 BRL_CNY_RATE=1.21
 ```
 
-`ANYAPI_KEY` 是 [AnyAPI](https://api.getanyapi.com) 的密钥，请求头使用 `Authorization: Bearer <ANYAPI_KEY>`。巴西 TikTok Shop 拉取走这一个接口，不再调用 Apify。`TIKTOK_SHOP_MAX_CHARGE_USD` 是这一次拉取的花费上限，到顶后停止继续发请求。旧环境变量 `APIFY_MAX_TOTAL_CHARGE_USD` 和 `APIFY_RUN_TIMEOUT_SECONDS` 仍可作为回退。`BRL_CNY_RATE` 是雷亚尔兑人民币，页面上的价格会同时显示 BRL 和按这个汇率换算的人民币；页面也可以临时读取一次公开汇率，读不到就用这里的配置（2026 年 11 月大约 1.21）。
+`SENDYX_API_KEY` 是 [Sendyx Data API](https://developers.sendyx.com/docs/en) 的密钥，请求头使用 `Authorization: Bearer <SENDYX_API_KEY>`。`SENDYX_MAX_CREDITS` 是这一次拉取的积分上限。`SENDYX_CREDIT_BRL` 只用来把积分估成雷亚尔（默认 1 积分约 R$0.60，套餐不同就改这个数）。`BRL_CNY_RATE` 是商品价格的雷亚尔兑人民币。
 
-费用按请求计算，不是按商品条数（2026-11 公开价）：
+每次列表或详情 **0.10 积分**（1 积分 = 10 次，约 R$0.06/次，以套餐为准）：
 
-- 关键词 `POST /v1/run/tiktok_shop.search`：约 $0.00095/次，`limit` 1–30。巴西站常常一次就返回大约 30 条。
-- 店铺 `POST /v1/run/tiktok_shop.shop_products`：约 $0.0012/页，每页大约 20 条。有 `nextCursor` 且还没到条数上限时才翻页。
-- 详情 `POST /v1/run/tiktok_shop.product`：约 $0.00095/次。列表结果已经带主图、价格和销量；只有勾了「再拉商品详情」才会再请求。
+- 关键词 `GET /v1/products?region=BR&search=…`：`page` 从 1 到 50，`pageSize` 固定 10。拉到条数上限、最后一页或积分上限就停。
+- 店铺 `GET /v1/shops/{id}/products?region=BR`：同样每页 10 条。填数字店铺 ID，或能解析出 `sellerId` 的短链。只返回该时间窗里有销量的商品。
+- 详情 `GET /v1/products/{id}?region=BR`：补价格区间、评价和销量。封面通常仍是一张，没有长描述。整表补详情默认关闭；主图旁边的「拉取详情」只请求这一条。
+
+`minPrice` / `maxPrice` 按分换成雷亚尔，再按汇率显示人民币。
 
 页面上可以填：
 
-- 店铺：数字 seller ID、带数字 ID 的店铺页，或 `https://vt.tiktok.com/XXXX/` 这类短链。短链的 HTTP 跳转会落到 `snssdk1180://ec/store?sellerId=<id>`，程序只解析这个地址里的 `sellerId`，不会再请求 App scheme，然后拼成 `https://www.tiktok.com/shop/store/shop/<sellerId>`。如果原链接已经是 `/store/<slug>/<id>`，就保留原来的 slug。只有名字、没有数字 ID 的店铺链接会被拒绝。
-- 关键词：巴西站搜索。可以填「标题需包含」，过滤发生在本地；这一次请求的费用不会因为滤掉几行而减少。
-- 单个商品：商品链接或商品 ID。已有的 TikTok 商品链接会原样交给详情接口；只有数字 ID 时拼成 `https://www.tiktok.com/shop/pdp/<id>`。详情结果通常有多张展示图、评分、销量和店铺名，往往没有长描述。
+- 店铺：数字店铺 ID，或 `https://vt.tiktok.com/XXXX/` 这类短链。短链只解析 `sellerId`，再当作 Sendyx 的店铺 ID。
+- 关键词：巴西站商品名片段。可以填「标题需包含」，过滤发生在本地。
+- 单个商品：商品链接或商品 ID，会请求 `GET /v1/products/{id}`。
 
 点拉取之前，页面按上面的单价显示预估花费。结果在表格里，可导出 CSV，最近一次也写在 `data/tiktok-shop/latest.json`。
 

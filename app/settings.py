@@ -68,12 +68,13 @@ class Settings:
     ai_image_timeout_seconds: int = int(os.getenv("AI_IMAGE_TIMEOUT_SECONDS", "180"))
     ai_artwork_dir: Path = ROOT / os.getenv("AI_ARTWORK_DIR", "data/ai-artwork")
     request_timeout_seconds: int = int(os.getenv("REQUEST_TIMEOUT_SECONDS", "20"))
-    # 巴西 TikTok Shop 走 AnyAPI。密钥只从环境读取，禁止写进代码或提交到仓库。
-    anyapi_key: str = os.getenv("ANYAPI_KEY", "").strip()
-    anyapi_base_url: str = os.getenv("ANYAPI_BASE_URL", "https://api.getanyapi.com").rstrip("/")
-    # 花费上限和时间不再绑在 Apify 上。旧的 APIFY_* 仍可作为回退，避免已有 .env 失效。
-    tiktok_shop_max_charge_usd: float = float(os.getenv("TIKTOK_SHOP_MAX_CHARGE_USD") or os.getenv("APIFY_MAX_TOTAL_CHARGE_USD") or "1")
-    tiktok_shop_timeout_seconds: int = int(os.getenv("TIKTOK_SHOP_TIMEOUT_SECONDS") or os.getenv("APIFY_RUN_TIMEOUT_SECONDS") or "60")
+    # 巴西 TikTok Shop 走 Sendyx。密钥只从环境读取，禁止写进代码或提交到仓库。
+    sendyx_api_key: str = os.getenv("SENDYX_API_KEY", "").strip()
+    sendyx_base_url: str = os.getenv("SENDYX_BASE_URL", "https://developers.sendyx.com").rstrip("/")
+    # 套餐价不同。文档只按积分计费（每次 0.10）。这里用 1 积分约 R$0.60 做页面上的约数，可改。
+    sendyx_credit_brl: float = float(os.getenv("SENDYX_CREDIT_BRL", "0.60"))
+    tiktok_shop_max_credits: float = float(os.getenv("SENDYX_MAX_CREDITS") or os.getenv("TIKTOK_SHOP_MAX_CHARGE_USD") or "5")
+    tiktok_shop_timeout_seconds: int = int(os.getenv("TIKTOK_SHOP_TIMEOUT_SECONDS") or "60")
     # 2026-11 前后雷亚尔兑人民币大约 1.21；页面可改，也可临时拉一次公开汇率。
     brl_cny_rate: float = float(os.getenv("BRL_CNY_RATE", "1.21"))
     tiktok_shop_dir: Path = ROOT / "data" / "tiktok-shop"

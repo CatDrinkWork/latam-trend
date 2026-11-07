@@ -1,14 +1,12 @@
 """巴西 TikTok Shop 商品拉取。
 
-通过 AnyAPI 拉三类数据，并收成同一套商品字段，供页面表格和 CSV 使用：
+通过 Sendyx Data API 拉商品，并收成同一套字段，供页面表格和 CSV 使用：
 
-- 关键词：POST /v1/run/tiktok_shop.search（按请求计费，约 $0.00095/次，limit 1–30）
-- 店铺目录：POST /v1/run/tiktok_shop.shop_products（约 $0.0012/页，每页大约 20 条，用 nextCursor 翻页）
-- 商品详情：POST /v1/run/tiktok_shop.product（可选，约 $0.00095/次）
+- 关键词：GET /v1/products?region=BR&search=…&page=1..50&pageSize=10
+- 店铺：GET /v1/shops/{id}/products?region=BR（数字店铺 ID；短链先解析 sellerId）
+- 详情：GET /v1/products/{id}?region=BR
 
-密钥只读 ANYAPI_KEY，不会写进代码、日志或拉取结果。
-店铺接口只接受带数字 ID 的店铺页。短链会先解析出 sellerId，再拼成
-https://www.tiktok.com/shop/store/shop/<sellerId>。
+每次列表或详情 0.10 积分。密钥只读 SENDYX_API_KEY。
 """
 
 from __future__ import annotations
@@ -26,19 +24,14 @@ from urllib.parse import urljoin, urlsplit
 from .settings import settings
 from .sources import _clean_text, _parse_compact_number, _parse_decimal
 
-PROVIDER = "anyapi"
-SEARCH_OP = "tiktok_shop.search"
-SHOP_OP = "tiktok_shop.shop_products"
-DETAIL_OP = "tiktok_shop.product"
-SEARCH_PATH = "/v1/run/tiktok_shop.search"
-SHOP_PATH = "/v1/run/tiktok_shop.shop_products"
-DETAIL_PATH = "/v1/run/tiktok_shop.product"
-# 2026-11 公开价：$0.95/千次搜索或详情，$1.20/千次店铺页。按请求计费，不是按商品条数。
-SEARCH_COST = Decimal("0.00095")
-DETAIL_COST = Decimal("0.00095")
-SHOP_PAGE_COST = Decimal("0.0012")
-SEARCH_LIMIT_MAX = 30
-SHOP_PAGE_SIZE = 20
+PROVIDER = "sendyx"
+SEARCH_OP = "GET /v1/products"
+SHOP_OP = "GET /v1/shops/{id}/products"
+DETAIL_OP = "GET /v1/products/{id}"
+# 文档：每次列表或详情 0.10 积分，1 积分 = 10 次请求。页大小固定 10，page 最大 50。
+CREDIT_PER_REQUEST = Decimal("0.10")
+PAGE_SIZE = 10
+MAX_PAGE = 50
 CANONICAL_PRODUCT_URL = "https://www.tiktok.com/view/product/{product_id}"
 SHOP_PDP_URL = "https://www.tiktok.com/shop/pdp/{product_id}"
 ANYAPI_STORE_URL = "https://www.tiktok.com/shop/store/{slug}/{seller_id}"
@@ -65,12 +58,12 @@ class TikTokShopCallError(Exception):
     """单次 Actor 调用失败。整次拉取会记下这条并继续其它查询。"""
 
 
-# 页面上的数据源下拉。目前巴西店品只走 AnyAPI 这一条。
+# 页面上的数据源下拉。目前巴西店品只走 Sendyx。
 STORE_SOURCES: dict[str, dict[str, str]] = {
-    "anyapi": {
-        "id": "anyapi",
-        "label": "AnyAPI 店铺目录",
-        "note": "POST /v1/run/tiktok_shop.shop_products，region=BR。约 $0.0012/页（大约 20 条），按请求计费。店铺地址必须带数字 ID；短链会先解析 sellerId 再拼店铺页。",
+    "sendyx": {
+        "id": "sendyx",
+        "label": "Sendyx 店铺商品",
+        "note": "GET /v1/shops/{店铺ID}/products，region=BR。每页固定 10 条、0.10 积分，最多 50 页。请填数字店铺 ID 或能解析出 sellerId 的短链。只返回该时间窗内有销量的商品，不是整店全部在售。",
         "operation": SHOP_OP,
     },
 }
@@ -247,7 +240,7 @@ def _product_images(item: dict[str, Any]) -> list[str]:
     details = _desc_images(item.get("product_desc"))
     details.extend(_desc_images(item.get("desc_blocks")))
     details.extend(_desc_images(item.get("desc_info")))
-    # AnyAPI 详情的 images[] 就是展示图，第一张当主图，后面的不能丢掉。
+    # 详情若带 images[]，第一张当主图，后面的展示图保留。
     if gallery:
         cover = _main_image(item)
         return _ordered_images(gallery[0], gallery[1:], [cover] if cover else [], details)
@@ -527,6 +520,64 @@ def normalize_store_row(item: dict[str, Any], *, source_id: str, shop_id: str, r
     return apply_fx(product, rate, price_max=price_max)
 
 
+def _cents_to_brl(value: Any) -> float | None:
+    """Sendyx 的 minPrice/maxPrice 是分。空字符串不当成 0。"""
+    if value in (None, ""):
+        return None
+    number = _money(value)
+    if number is None:
+        return None
+    return float((Decimal(str(number)) / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+def _sendyx_category(item: dict[str, Any]) -> str:
+    names = []
+    for key in ("categoryL1", "categoryL2", "categoryL3"):
+        node = item.get(key)
+        if isinstance(node, dict) and _clean_text(node.get("name") or ""):
+            names.append(_clean_text(node.get("name") or ""))
+    return " / ".join(names)
+
+
+def normalize_sendyx_row(item: dict[str, Any], *, kind: str, query: str, rate: float, operation: str) -> dict[str, Any]:
+    shop = item.get("shop") if isinstance(item.get("shop"), dict) else {}
+    links = item.get("productLinks") if isinstance(item.get("productLinks"), dict) else {}
+    product = _blank_product()
+    product["product_id"] = str(item.get("id") or item.get("productId") or item.get("product_id") or "")
+    product["title"] = _clean_text(item.get("name") or item.get("title") or "")
+    product["url"] = _clean_text(item.get("productUrl") or links.get("web") or item.get("url") or "")
+    cover = _clean_text(item.get("coverUrl") or item.get("image") or "")
+    images = _urls_from(item.get("images"))
+    if cover:
+        images = _ordered_images(cover, images)
+    elif images:
+        images = _ordered_images(images[0], images[1:])
+    product["images"] = images
+    product["image_url"] = images[0] if images else ""
+    price = _cents_to_brl(item.get("minPrice"))
+    if price is None:
+        price = _money(item.get("unitPrice") if item.get("unitPrice") not in (None, "") else item.get("price"))
+    product["price"] = price
+    product["price_currency"] = "BRL"
+    price_max = _cents_to_brl(item.get("maxPrice"))
+    product["rating"] = _money(item.get("rating"))
+    product["review_count"] = _count(item.get("reviewCount"))
+    product["sold_count"] = _count(item.get("sales"))
+    product["sold_30d"] = _count(item.get("sales30d"))
+    product["gmv_30d"] = _money(item.get("revenue30d") if item.get("revenue30d") not in (None, "") else item.get("revenue"))
+    product["gmv_currency"] = "BRL" if product["gmv_30d"] is not None else ""
+    product["seller_id"] = str(shop.get("id") or item.get("sellerId") or "")
+    product["seller_name"] = _clean_text(shop.get("name") or item.get("shopName") or item.get("sellerName") or "")
+    product["category"] = _sendyx_category(item)
+    product["source_kind"] = kind
+    product["source_actor"] = operation
+    product["source_query"] = query
+    if kind == "detail":
+        product["detail_fetched"] = True
+    _apply_identity(product)
+    return apply_fx(product, rate, price_max=price_max)
+
+
 def title_matches(title: str, needle: str) -> bool:
     wanted = _clean_text(needle).casefold()
     if not wanted:
@@ -613,7 +664,7 @@ def resolve_shop_id(value: str) -> str:
 
 
 def anyapi_store_url(value: str) -> str:
-    """AnyAPI 店铺接口只接受带数字 ID 的店铺页。
+    """把短链或纯 ID 收成带数字 ID 的店铺页。Sendyx 店铺接口用的是这个 ID。
 
     已经是 /store/<slug>/<id> 的链接原样使用。短链和纯 ID 先解析 sellerId，
     再拼成 https://www.tiktok.com/shop/store/shop/<sellerId>。
@@ -693,11 +744,11 @@ def parse_request(payload: dict[str, Any] | None) -> PullRequest:
         max_items = int(payload.get("max_items") or 10)
     except (TypeError, ValueError) as error:
         raise ValueError("最多条数必须是整数。") from error
-    if max_items < 1 or max_items > 100:
-        raise ValueError("最多条数需在 1 到 100 之间。")
-    store_source = _clean_text(payload.get("store_source") or "anyapi") or "anyapi"
+    if max_items < 1 or max_items > 500:
+        raise ValueError("最多条数需在 1 到 500 之间。Sendyx 每页 10 条，最多 50 页。")
+    store_source = _clean_text(payload.get("store_source") or "sendyx") or "sendyx"
     if store_source not in STORE_SOURCES:
-        store_source = "anyapi"
+        store_source = "sendyx"
     raw_rate = payload.get("brl_cny_rate", None)
     if raw_rate in (None, ""):
         rate = float(settings.brl_cny_rate)
@@ -710,7 +761,7 @@ def parse_request(payload: dict[str, Any] | None) -> PullRequest:
         rate_source = "本次输入"
     if not (0 < rate <= 100):
         raise ValueError("BRL→人民币汇率需要是大于 0 且不超过 100 的数字。")
-    cap = _decimal(payload.get("max_charge_usd"), Decimal(str(settings.tiktok_shop_max_charge_usd)))
+    cap = _decimal(payload.get("max_charge_usd"), Decimal(str(settings.tiktok_shop_max_credits)))
     if cap <= 0 or cap > Decimal("100"):
         raise ValueError("花费上限需大于 0 且不超过 100 美元。")
     timeout = max(15, int(settings.tiktok_shop_timeout_seconds))
@@ -761,86 +812,76 @@ def public_config(*, live_rate: bool = False) -> dict[str, Any]:
     return {
         "market": "BR",
         "provider": PROVIDER,
-        "token_configured": bool(settings.anyapi_key),
+        "cost_unit": "credits",
+        "credit_brl": settings.sendyx_credit_brl,
+        "token_configured": bool(settings.sendyx_api_key),
         "brl_cny_rate": fx["rate"],
         "rate_source": fx["source"],
         "rate_as_of": fx.get("as_of") or "",
         "rate_note": fx.get("live_error") or "",
-        "max_charge_usd": settings.tiktok_shop_max_charge_usd,
+        "max_charge_usd": settings.tiktok_shop_max_credits,
         "timeout_seconds": max(15, int(settings.tiktok_shop_timeout_seconds)),
         "store_sources": [
-            {
-                "id": spec["id"],
-                "label": spec["label"],
-                "note": spec["note"],
-                "actor": spec["operation"],
-            }
+            {"id": spec["id"], "label": spec["label"], "note": spec["note"], "actor": spec["operation"]}
             for spec in STORE_SOURCES.values()
         ],
         "pricing": {
-            "search_per_request_usd": float(SEARCH_COST),
-            "detail_per_request_usd": float(DETAIL_COST),
-            "store_per_page_usd": float(SHOP_PAGE_COST),
-            "search_limit_max": SEARCH_LIMIT_MAX,
-            "store_page_size": SHOP_PAGE_SIZE,
+            "credits_per_request": float(CREDIT_PER_REQUEST),
+            "page_size": PAGE_SIZE,
+            "max_page": MAX_PAGE,
+            "credit_brl": settings.sendyx_credit_brl,
         },
-        "pricing_note": "AnyAPI 按请求计费，不是按商品条数。关键词约 $0.00095/次（每次最多 30 条），店铺约 $0.0012/页（约 20 条），详情约 $0.00095/次。",
+        "pricing_note": "Sendyx 每次列表或详情 0.10 积分（1 积分 = 10 次）。套餐不同，页面按 1 积分约 R$0.60 估算，约 R$0.06/次。页大小固定 10，最多 50 页。",
     }
 
 
-def _search_calls(max_items: int) -> int:
-    return 1 if max_items > 0 else 0
-
-
-def _store_pages(max_items: int) -> int:
+def _pages_for(max_items: int) -> int:
     if max_items <= 0:
         return 0
-    return (max_items + SHOP_PAGE_SIZE - 1) // SHOP_PAGE_SIZE
+    return min(MAX_PAGE, (max_items + PAGE_SIZE - 1) // PAGE_SIZE)
 
 
 def estimate_pull(request: PullRequest) -> dict[str, Any]:
     lines: list[dict[str, Any]] = []
     total = Decimal("0")
+    pages = _pages_for(request.max_items)
     if request.shops:
-        pages = _store_pages(request.max_items)
-        usd = SHOP_PAGE_COST * pages * len(request.shops)
+        usd = CREDIT_PER_REQUEST * pages * len(request.shops)
         total += usd
         lines.append({
-            "label": f"店铺 · AnyAPI × {len(request.shops)}",
+            "label": f"店铺 · Sendyx × {len(request.shops)}",
             "usd": _usd(usd),
-            "detail": f"每个店铺约 {pages} 页 × ${SHOP_PAGE_COST}（每页大约 {SHOP_PAGE_SIZE} 条，按请求计费）",
+            "detail": f"每个店铺最多 {pages} 页 × 0.10 积分（每页 {PAGE_SIZE} 条，最多 {MAX_PAGE} 页）",
         })
     if request.keywords:
-        usd = SEARCH_COST * len(request.keywords)
+        usd = CREDIT_PER_REQUEST * pages * len(request.keywords)
         total += usd
-        limit = min(SEARCH_LIMIT_MAX, request.max_items)
-        detail = f"每个关键词 1 次请求，limit={limit}。巴西站常一次返回约 30 条，费用不随条数增加"
+        detail = f"每个关键词最多 {pages} 页 × 0.10 积分。pageSize 固定 {PAGE_SIZE}，按页计费不是按条"
         if request.title_contains:
-            detail += "。标题过滤发生在本地，滤掉的行也已经包含在这一次请求里"
-        if request.max_items > SEARCH_LIMIT_MAX:
-            detail += f"。单次最多 {SEARCH_LIMIT_MAX} 条，超过的部分这次不会再翻页"
+            detail += "。标题过滤在本地，滤掉的行也算在已请求的页里"
         lines.append({"label": f"关键词 · {len(request.keywords)} 个", "usd": _usd(usd), "detail": detail})
     if request.products:
-        usd = DETAIL_COST * len(request.products)
+        usd = CREDIT_PER_REQUEST * len(request.products)
         total += usd
         lines.append({
             "label": f"商品详情 · {len(request.products)} 个",
             "usd": _usd(usd),
-            "detail": f"每个商品 1 次请求 × ${DETAIL_COST}",
+            "detail": "每个商品 1 次 × 0.10 积分",
         })
     if request.with_details and (request.keywords or request.shops):
-        usd = DETAIL_COST * request.max_items
+        usd = CREDIT_PER_REQUEST * request.max_items
         total += usd
         lines.append({
-            "label": f"详情补充 · 最多 {request.max_items} 个",
+            "label": f"整表详情 · 最多 {request.max_items} 个",
             "usd": _usd(usd),
-            "detail": "列表结果已经带主图、价格和销量。勾选后最多再为这些商品各请求一次详情，补描述和更多图片。按实际拉到的数量计费。",
+            "detail": "每个再请求一次详情，0.10 积分。列表已有封面和销量；详情补价格区间和评价。想省积分就关掉，改用每行的「拉取详情」。",
         })
-    note = "按 AnyAPI 公开价估算（2026-11）。解析失败的店铺或商品不会真正扣费。"
+    note = "费用是积分。约合人民币按 1 积分 R$0.60 估算，实际以 Sendyx 套餐为准。校验失败的请求不扣积分。"
     if total > request.max_charge_usd:
-        note = "预估超过本次花费上限。运行时会在达到上限后停止，结果可能不完整。" + note
+        note = "预估超过本次积分上限。到顶后停止翻页，结果可能不完整。" + note
     return {
         "estimate_usd": _usd(total),
+        "estimate_credits": _usd(total),
         "cap_usd": _usd(request.max_charge_usd),
         "within_cap": total <= request.max_charge_usd,
         "lines": lines,
@@ -864,7 +905,6 @@ class _Budget:
 
     def add(self, amount: Any) -> None:
         if amount is None:
-            self.complete = False
             return
         value = Decimal(str(amount))
         self.spent += value
@@ -873,17 +913,17 @@ class _Budget:
 
 def _afford(budget: _Budget, cost: Decimal, label: str) -> str | None:
     if budget.remaining + Decimal("0.0000001") < cost:
-        return f"{label}：剩余花费上限 {_usd(budget.remaining)} 美元不够再发一次请求（约 {_usd(cost)} 美元）。"
+        return f"{label}：剩余积分 {_usd(budget.remaining)} 不够再请求一次（0.10 积分）。"
     return None
 
 
-def anyapi_post(path: str, body: dict[str, Any], timeout_seconds: int) -> dict[str, Any]:
-    """调用 AnyAPI。密钥放在 Authorization 头里，不会写进异常文本。"""
+def sendyx_get(path: str, params: dict[str, Any], timeout_seconds: int) -> dict[str, Any]:
+    """GET Sendyx。密钥放在 Authorization 头，不写进异常。"""
     import httpx
 
-    key = settings.anyapi_key.strip()
+    key = settings.sendyx_api_key.strip()
     if not key:
-        raise TikTokShopConfigError("未配置 ANYAPI_KEY。请在项目根目录的 .env 里填写后重启服务。不要把密钥写进代码或提交到仓库。")
+        raise TikTokShopConfigError("未配置 SENDYX_API_KEY。请在项目根目录的 .env 里填写后重启服务。不要把密钥写进代码或提交到仓库。")
     client_kwargs: dict[str, Any] = {
         "trust_env": settings.use_system_proxy,
         "timeout": max(15, int(timeout_seconds)),
@@ -891,61 +931,56 @@ def anyapi_post(path: str, body: dict[str, Any], timeout_seconds: int) -> dict[s
     if settings.outbound_proxy:
         client_kwargs["proxy"] = settings.outbound_proxy
     headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
-    url = settings.anyapi_base_url.rstrip("/") + path
+    url = settings.sendyx_base_url.rstrip("/") + path
     try:
         with httpx.Client(**client_kwargs) as client:
-            response = client.post(url, json=body, headers=headers)
+            response = client.get(url, params=params, headers=headers)
     except Exception as error:
-        raise TikTokShopCallError(f"AnyAPI 请求失败：{error.__class__.__name__}") from error
+        raise TikTokShopCallError(f"Sendyx 请求失败：{error.__class__.__name__}") from error
+    credits_header = response.headers.get("x-credits-cost")
     if response.status_code in {401, 403}:
-        raise TikTokShopCallError("AnyAPI 密钥无效或未授权。请检查 .env 里的 ANYAPI_KEY，不要把密钥提交到仓库。")
+        raise TikTokShopCallError("Sendyx 密钥无效或未授权。请检查 .env 里的 SENDYX_API_KEY，不要把密钥提交到仓库。")
     if response.status_code == 402:
-        raise TikTokShopCallError("AnyAPI 余额不足（HTTP 402）。请到 AnyAPI 账户充值后再拉这一条详情。")
+        raise TikTokShopCallError("Sendyx 积分不足（HTTP 402）。请到 Sendyx 控制台购买积分后再试。")
     if response.status_code >= 400:
         detail = ""
         try:
             payload = response.json()
-            detail = _clean_text(payload.get("message") or payload.get("error") or payload.get("detail") or "")
+            detail = _clean_text(payload.get("message") or payload.get("error") or "")
         except Exception:
             detail = _clean_text(response.text[:180])
-        raise TikTokShopCallError(f"AnyAPI 拒绝了请求（HTTP {response.status_code}）{('：' + detail) if detail else ''}。")
+        raise TikTokShopCallError(f"Sendyx 拒绝了请求（HTTP {response.status_code}）{('：' + detail) if detail else ''}。")
     try:
         payload = response.json()
     except Exception as error:
-        raise TikTokShopCallError("AnyAPI 返回的不是 JSON。") from error
+        raise TikTokShopCallError("Sendyx 返回的不是 JSON。") from error
     if not isinstance(payload, dict):
-        raise TikTokShopCallError("AnyAPI 返回格式无法识别。")
+        raise TikTokShopCallError("Sendyx 返回格式无法识别。")
+    if credits_header not in (None, ""):
+        payload = {**payload, "_credits": credits_header}
     return payload
 
 
-def _envelope(payload: dict[str, Any]) -> dict[str, Any]:
-    """AnyAPI 把业务结果放在 output 里。顶层 items 是条数，不是商品数组。
-
-    没有 output 时退回文档里的 {found, data}，方便旧响应和测试。
-    """
-    output = payload.get("output")
-    if isinstance(output, dict):
-        return output
-    return payload
-
-
-def _data(payload: dict[str, Any]) -> dict[str, Any]:
-    data = _envelope(payload).get("data")
-    return data if isinstance(data, dict) else {}
-
-
-def _found(payload: dict[str, Any]) -> Any:
-    return _envelope(payload).get("found")
-
-
-def _charged(payload: dict[str, Any], fallback: Decimal) -> Decimal:
-    cost = payload.get("costUsd")
-    if cost in (None, ""):
-        return fallback
+def _credits_of(payload: dict[str, Any]) -> Decimal:
+    raw = payload.get("_credits")
+    if raw in (None, ""):
+        return CREDIT_PER_REQUEST
     try:
-        return Decimal(str(cost))
+        return Decimal(str(raw))
     except Exception:
-        return fallback
+        return CREDIT_PER_REQUEST
+
+
+def _list_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    data = payload.get("data")
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    return []
+
+
+def _pagination(payload: dict[str, Any]) -> dict[str, Any]:
+    page = payload.get("pagination")
+    return page if isinstance(page, dict) else {}
 
 
 def _merge(rows: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> None:
@@ -977,30 +1012,52 @@ def _merge(rows: list[dict[str, Any]], incoming: list[dict[str, Any]]) -> None:
             index[product_id] = len(rows) - 1
 
 
-def _pull_keyword(poster: Callable[..., dict[str, Any]], keyword: str, request: PullRequest, budget: _Budget) -> tuple[list[dict[str, Any]], list[str], list[str], list[dict[str, Any]]]:
-    blocked = _afford(budget, SEARCH_COST, f"关键词「{keyword}」")
-    if blocked:
-        return [], [], [blocked], []
-    limit = min(SEARCH_LIMIT_MAX, request.max_items)
-    body = {"query": keyword, "country": "BR", "limit": limit}
-    try:
-        payload = poster(SEARCH_PATH, body, request.timeout_seconds)
-    except TikTokShopCallError as error:
-        return [], [], [f"关键词「{keyword}」：{error}"], []
-    charged = _charged(payload, SEARCH_COST)
-    budget.add(charged)
-    calls = [{"actor": SEARCH_OP, "status": "SUCCEEDED", "cost_usd": float(charged), "summary": f"query={keyword} limit={limit}", "capped": False}]
-    data = _data(payload)
-    raw_items = data.get("items") if isinstance(data.get("items"), list) else []
+def _pull_pages(poster, path: str, params: dict[str, Any], request: PullRequest, budget: _Budget, label: str) -> tuple[list[dict[str, Any]], list[str], list[str], list[dict[str, Any]], str]:
+    collected: list[dict[str, Any]] = []
     notices: list[str] = []
-    if _found(payload) is False or not raw_items:
-        notices.append(f"关键词「{keyword}」没有返回商品。")
-    products: list[dict[str, Any]] = []
+    errors: list[str] = []
+    calls: list[dict[str, Any]] = []
+    shop_name = ""
+    for page in range(1, _pages_for(request.max_items) + 1):
+        if len(collected) >= request.max_items:
+            break
+        blocked = _afford(budget, CREDIT_PER_REQUEST, label)
+        if blocked:
+            errors.append(blocked)
+            break
+        query = {**params, "region": "BR", "page": page, "pageSize": PAGE_SIZE}
+        try:
+            payload = poster(path, query, request.timeout_seconds)
+        except TikTokShopCallError as error:
+            errors.append(f"{label} 第 {page} 页：{error}")
+            break
+        charged = _credits_of(payload)
+        budget.add(charged)
+        calls.append({"actor": path, "status": "SUCCEEDED", "cost_usd": float(charged), "summary": f"page={page}", "capped": False})
+        rows = _list_rows(payload)
+        if not rows and page == 1:
+            notices.append(f"{label} 没有返回商品。")
+        collected.extend(rows)
+        info = _pagination(payload)
+        total_pages = info.get("totalPages")
+        has_more = info.get("hasMore")
+        if isinstance(total_pages, int) and page >= total_pages:
+            break
+        if has_more is False:
+            break
+        if len(rows) < PAGE_SIZE:
+            break
+    return collected[: request.max_items], notices, errors, calls, shop_name
+
+
+def _pull_keyword(poster, keyword: str, request: PullRequest, budget: _Budget):
+    rows, notices, errors, calls, _name = _pull_pages(
+        poster, "/v1/products", {"search": keyword, "sortBy": "revenue"}, request, budget, f"关键词「{keyword}」",
+    )
+    products = []
     scanned = 0
-    for item in raw_items:
-        if not isinstance(item, dict):
-            continue
-        product = normalize_keyword_row(item, keyword=keyword, rate=request.brl_cny_rate)
+    for item in rows:
+        product = normalize_sendyx_row(item, kind="keyword", query=keyword, rate=request.brl_cny_rate, operation=SEARCH_OP)
         if not product["title"] and not product["product_id"]:
             continue
         scanned += 1
@@ -1011,114 +1068,81 @@ def _pull_keyword(poster: Callable[..., dict[str, Any]], keyword: str, request: 
             break
     if request.title_contains and scanned and not products:
         notices.append(f"关键词「{keyword}」返回了 {scanned} 条，但没有标题包含「{request.title_contains}」的商品。")
-    return products, notices, [], calls
-
-
-def _pull_store(poster: Callable[..., dict[str, Any]], shop_input: str, request: PullRequest, budget: _Budget) -> tuple[list[dict[str, Any]], list[str], list[str], list[dict[str, Any]]]:
-    try:
-        store_url = anyapi_store_url(shop_input)
-        shop_id = resolve_shop_id(shop_input)
-    except ValueError as error:
-        return [], [], [str(error)], []
-    products: list[dict[str, Any]] = []
-    notices: list[str] = []
-    errors: list[str] = []
-    calls: list[dict[str, Any]] = []
-    cursor = ""
-    pages = 0
-    seen_cursors: set[str] = set()
-    while len(products) < request.max_items and pages < 20:
-        blocked = _afford(budget, SHOP_PAGE_COST, f"店铺 {shop_id}")
-        if blocked:
-            errors.append(blocked)
-            break
-        body = {"url": store_url, "region": "BR", "cursor": cursor}
-        try:
-            payload = poster(SHOP_PATH, body, request.timeout_seconds)
-        except TikTokShopCallError as error:
-            errors.append(f"店铺 {shop_id}：{error}")
-            break
-        charged = _charged(payload, SHOP_PAGE_COST)
-        budget.add(charged)
-        pages += 1
-        calls.append({"actor": SHOP_OP, "status": "SUCCEEDED", "cost_usd": float(charged), "summary": store_url, "capped": False})
-        data = _data(payload)
-        shop_name = _clean_text(data.get("shopName") or "")
-        raw_items = data.get("products") if isinstance(data.get("products"), list) else []
-        if _found(payload) is False and not raw_items and pages == 1:
-            notices.append(f"店铺 {shop_id} 没有返回商品。")
-        for item in raw_items:
-            if not isinstance(item, dict) or len(products) >= request.max_items:
-                break
-            product = normalize_store_row(item, source_id="anyapi", shop_id=shop_id, rate=request.brl_cny_rate, shop_name=shop_name)
-            if product["title"] or product["product_id"]:
-                products.append(product)
-        next_cursor = _clean_text(data.get("nextCursor") or "")
-        if not data.get("hasMore") or not next_cursor or next_cursor in seen_cursors or len(products) >= request.max_items:
-            break
-        seen_cursors.add(next_cursor)
-        cursor = next_cursor
+    for call in calls:
+        call["actor"] = SEARCH_OP
     return products, notices, errors, calls
 
 
-def _unwrap_product(payload: dict[str, Any]) -> dict[str, Any]:
-    data = _data(payload)
-    for key in ("product", "item"):
-        if isinstance(data.get(key), dict):
-            return data[key]
-    if data.get("productId") or data.get("product_id") or data.get("title") or data.get("product_name"):
-        return data
-    for key in ("items", "products"):
-        items = data.get(key)
-        if isinstance(items, list) and items and isinstance(items[0], dict):
-            return items[0]
-    return {}
+def _pull_store(poster, shop_input: str, request: PullRequest, budget: _Budget):
+    try:
+        shop_id = resolve_shop_id(shop_input)
+    except ValueError as error:
+        return [], [], [str(error)], []
+    rows, notices, errors, calls, _name = _pull_pages(
+        poster, f"/v1/shops/{shop_id}/products", {"window": 30}, request, budget, f"店铺 {shop_id}",
+    )
+    products = []
+    for item in rows:
+        product = normalize_sendyx_row(item, kind="store", query=shop_id, rate=request.brl_cny_rate, operation=SHOP_OP)
+        if not product["seller_id"]:
+            product["seller_id"] = shop_id
+        if product["title"] or product["product_id"]:
+            products.append(product)
+        if len(products) >= request.max_items:
+            break
+    for call in calls:
+        call["actor"] = SHOP_OP
+    return products, notices, errors, calls
 
 
-def _pull_detail(poster: Callable[..., dict[str, Any]], product_url: str, request: PullRequest, budget: _Budget) -> tuple[list[dict[str, Any]], list[str], list[str], list[dict[str, Any]]]:
-    blocked = _afford(budget, DETAIL_COST, "商品详情")
+def _pull_detail(poster, product_url: str, request: PullRequest, budget: _Budget):
+    blocked = _afford(budget, CREDIT_PER_REQUEST, "商品详情")
     if blocked:
         return [], [], [f"{product_url}：{blocked}"], []
-    body = {"url": product_url, "region": "BR"}
     try:
-        payload = poster(DETAIL_PATH, body, request.timeout_seconds)
+        product_id = product_url if re.fullmatch(r"\d{6,}", product_url) else extract_product_id(product_url)
+    except ValueError as error:
+        return [], [], [str(error)], []
+    path = f"/v1/products/{product_id}"
+    try:
+        payload = poster(path, {"region": "BR"}, request.timeout_seconds)
     except TikTokShopCallError as error:
-        return [], [], [f"商品详情 {product_url}：{error}"], []
-    charged = _charged(payload, DETAIL_COST)
+        return [], [], [f"商品详情 {product_id}：{error}"], []
+    charged = _credits_of(payload)
     budget.add(charged)
-    calls = [{"actor": DETAIL_OP, "status": "SUCCEEDED", "cost_usd": float(charged), "summary": product_url, "capped": False}]
-    item = _unwrap_product(payload)
-    if not item or _found(payload) is False:
-        return [], [f"商品 {product_url} 没有返回详情。"], [], calls
-    product = normalize_detail_row(item, product_url=product_url, rate=request.brl_cny_rate)
+    calls = [{"actor": DETAIL_OP, "status": "SUCCEEDED", "cost_usd": float(charged), "summary": product_id, "capped": False}]
+    data = payload.get("data")
+    item = data if isinstance(data, dict) else {}
+    if not item:
+        return [], [f"商品 {product_id} 没有返回详情。"], [], calls
+    product = normalize_sendyx_row(item, kind="detail", query=product_url, rate=request.brl_cny_rate, operation=DETAIL_OP)
     if not product["title"] and not product["product_id"]:
-        return [], [f"商品 {product_url} 没有返回可用字段。"], [], calls
+        return [], [f"商品 {product_id} 没有返回可用字段。"], [], calls
     return [product], [], [], calls
 
 
-def _enrich_with_details(poster: Callable[..., dict[str, Any]], products: list[dict[str, Any]], request: PullRequest, budget: _Budget, already_urls: set[str]) -> tuple[list[str], list[str], list[dict[str, Any]]]:
+def _enrich_with_details(poster, products, request, budget, already_urls):
     already_ids: set[str] = set()
     for url in already_urls:
         try:
             already_ids.add(extract_product_id(url))
         except ValueError:
             continue
-    targets: list[str] = []
+    targets = []
     seen: set[str] = set()
     for product in products:
         product_id = str(product.get("product_id") or "")
         if not re.fullmatch(r"\d{6,}", product_id) or product_id in seen or product_id in already_ids:
             continue
         seen.add(product_id)
-        targets.append(product_id)
+        targets.append(product)
         if len(targets) >= request.max_items:
             break
     notices: list[str] = []
     errors: list[str] = []
     calls: list[dict[str, Any]] = []
     enriched = 0
-    for product_id in targets:
-        target = next((row for row in products if str(row.get("product_id") or "") == product_id), {})
+    for target in targets:
         rows, notes, fails, made = _pull_detail(poster, detail_request_url(target), request, budget)
         _merge(products, rows)
         notices.extend(notes)
@@ -1126,29 +1150,26 @@ def _enrich_with_details(poster: Callable[..., dict[str, Any]], products: list[d
         calls.extend(made)
         if rows:
             enriched += 1
-        if any("花费上限" in fail or "不够" in fail for fail in fails):
+        if any("积分" in fail or "402" in fail or "余额" in fail for fail in fails):
             break
     if targets:
-        notices.append(f"已为 {enriched}/{len(targets)} 个商品请求详情。列表结果本身已带主图、价格和销量。")
+        notices.append(f"已为 {enriched}/{len(targets)} 个商品请求详情。Sendyx 详情通常补价格区间和评价，封面多半仍是一张。")
     return notices, errors, calls
 
 
 def pull(request: PullRequest, *, client: Any = None, poster: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
-    """client 参数保留给旧测试形状；实际请求走 poster。"""
     del client
-    send = poster or anyapi_post
-    if poster is None and not settings.anyapi_key.strip():
-        raise TikTokShopConfigError("未配置 ANYAPI_KEY。请在项目根目录的 .env 里填写后重启服务。不要把密钥写进代码或提交到仓库。")
-    shop_inputs = list(request.shops)
+    send = poster or sendyx_get
+    if poster is None and not settings.sendyx_api_key.strip():
+        raise TikTokShopConfigError("未配置 SENDYX_API_KEY。请在项目根目录的 .env 里填写后重启服务。不要把密钥写进代码或提交到仓库。")
     product_urls, product_errors = normalize_product_urls(request.products)
-    planned = replace(request, products=product_urls)
-    estimate = estimate_pull(planned)
+    estimate = estimate_pull(replace(request, products=product_urls))
     budget = _Budget(request.max_charge_usd)
     products: list[dict[str, Any]] = []
     notices: list[str] = []
     errors = list(product_errors)
     calls: list[dict[str, Any]] = []
-    for shop in shop_inputs:
+    for shop in request.shops:
         rows, notes, fails, made = _pull_store(send, shop, request, budget)
         _merge(products, rows)
         notices.extend(notes)
@@ -1171,7 +1192,6 @@ def pull(request: PullRequest, *, client: Any = None, poster: Callable[..., dict
         notices.extend(notes)
         errors.extend(fails)
         calls.extend(made)
-    actual = _usd(budget.known) if calls else 0.0
     return {
         "ok": not errors or bool(products),
         "market": "BR",
@@ -1179,17 +1199,18 @@ def pull(request: PullRequest, *, client: Any = None, poster: Callable[..., dict
         "products": products,
         "count": len(products),
         "empty": not products,
-        "notices": list(dict.fromkeys(notice for notice in notices if notice)),
+        "notices": list(dict.fromkeys(note for note in notices if note)),
         "errors": errors,
         "estimate_usd": estimate["estimate_usd"],
+        "estimate_credits": estimate["estimate_credits"],
         "estimate": estimate,
-        "actual_cost_usd": actual if calls else None,
+        "actual_cost_usd": _usd(budget.known) if calls else None,
         "cost_complete": budget.complete,
         "cap_usd": _usd(request.max_charge_usd),
         "brl_cny_rate": request.brl_cny_rate,
         "rate_source": request.rate_source,
         "store_source": request.store_source,
-        "store_actor": STORE_SOURCES.get(request.store_source, STORE_SOURCES["anyapi"])["operation"],
+        "store_actor": STORE_SOURCES.get(request.store_source, STORE_SOURCES["sendyx"])["operation"],
         "calls": calls,
         "fetched_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -1253,8 +1274,8 @@ def enrich_saved_product(payload: dict[str, Any] | None, *, poster: Callable[...
             product_id = ""
     if not re.fullmatch(r"\d{6,}", product_id) and not _is_tiktok_product_link(url):
         raise ValueError("这条没有可用的商品 ID 或商品链接，无法拉详情。")
-    if poster is None and not settings.anyapi_key.strip():
-        raise TikTokShopConfigError("未配置 ANYAPI_KEY。请在项目根目录的 .env 里填写后重启服务。不要把密钥写进代码或提交到仓库。")
+    if poster is None and not settings.sendyx_api_key.strip():
+        raise TikTokShopConfigError("未配置 SENDYX_API_KEY。请在项目根目录的 .env 里填写后重启服务。不要把密钥写进代码或提交到仓库。")
     latest = load_latest() or {
         "market": "BR",
         "products": [],
@@ -1293,15 +1314,15 @@ def enrich_saved_product(payload: dict[str, Any] | None, *, poster: Callable[...
         keywords=[],
         products=[],
         max_items=1,
-        store_source="anyapi",
+        store_source="sendyx",
         title_contains="",
         brl_cny_rate=rate,
         rate_source=rate_source,
-        max_charge_usd=max(Decimal(str(settings.tiktok_shop_max_charge_usd)), DETAIL_COST),
+        max_charge_usd=max(Decimal(str(settings.tiktok_shop_max_credits)), CREDIT_PER_REQUEST),
         timeout_seconds=max(15, int(settings.tiktok_shop_timeout_seconds)),
         with_details=False,
     )
-    send = poster or anyapi_post
+    send = poster or sendyx_get
     budget = _Budget(request.max_charge_usd)
     rows, notes, fails, calls = _pull_detail(send, detail_request_url(row), request, budget)
     if fails and not rows:

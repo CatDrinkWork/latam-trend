@@ -44,9 +44,13 @@ function money(value, digits = 2) {
   return number.toFixed(digits);
 }
 
+let creditBrl = 0.6;
+
 function usd(value) {
-  const text = money(value, 5);
-  return text ? `US$ ${text}` : '—';
+  const credits = money(value, 2);
+  if (!credits) return '—';
+  const brl = money(Number(value) * creditBrl, 2);
+  return `${credits} 积分（约 R$ ${brl}）`;
 }
 
 function payload() {
@@ -55,7 +59,7 @@ function payload() {
     keywords: keywordInput.value,
     products: productInput.value,
     max_items: Number(maxItems.value || 10),
-    store_source: storeSource.value || 'anyapi',
+    store_source: storeSource.value || 'sendyx',
     title_contains: titleContains.value,
     brl_cny_rate: Number(fxRate.value || 0),
     max_charge_usd: Number(maxCharge.value || 0),
@@ -131,7 +135,7 @@ function renderTable(products) {
     const enriched = Boolean(item.detail_fetched) || gallery.length > 1;
     const canDetail = Boolean(item.product_id || item.url);
     const detailBtn = canDetail
-      ? `<button type="button" class="shop-detail" data-detail="1" data-product-id="${escapeHtml(item.product_id || '')}" data-product-url="${escapeHtml(item.url || '')}" title="只拉这一条，约 US$ 0.00095">${enriched ? '再拉详情' : '拉取详情'}</button>`
+      ? `<button type="button" class="shop-detail" data-detail="1" data-product-id="${escapeHtml(item.product_id || '')}" data-product-url="${escapeHtml(item.url || '')}" title="只拉这一条，0.10 积分（约 R$ 0.06）">${enriched ? '再拉详情' : '拉取详情'}</button>`
       : '';
     const img = (main || detailBtn)
       ? `<div class="shop-gallery">${main ? thumb(main, true) : ''}${detailBtn}${shown.map(url => thumb(url, false)).join('')}${hidden > 0 ? `<span class="shop-sub">共 ${gallery.length} 张，还有 ${hidden} 张</span>` : (gallery.length > 1 ? `<span class="shop-sub">共 ${gallery.length} 张</span>` : '')}</div>`
@@ -169,7 +173,7 @@ async function refreshEstimate() {
   if (!hasInput()) {
     estimateValue.textContent = 'US$ 0.00';
     estimateLines.innerHTML = '';
-    estimateNote.textContent = '填写店铺、关键词或商品后显示预估。AnyAPI 按请求计费：关键词约 $0.00095/次，店铺约 $0.0012/页，详情约 $0.00095/次。';
+    estimateNote.textContent = '填写店铺、关键词或商品后显示预估。Sendyx 每次列表或详情 0.10 积分，每页固定 10 条。';
     return;
   }
   try {
@@ -210,12 +214,13 @@ async function loadConfig(live) {
   if (!maxCharge.dataset.touched && config.max_charge_usd) {
     maxCharge.value = config.max_charge_usd;
   }
+  if (config.credit_brl) creditBrl = Number(config.credit_brl) || creditBrl;
   const bits = [config.rate_source || '配置值'];
   if (config.rate_as_of) bits.push(config.rate_as_of);
   fxSource.textContent = bits.join(' · ');
   if (config.rate_note) fxSource.textContent += `。${config.rate_note}`;
   tokenBanner.hidden = tokenConfigured;
-  tokenBanner.textContent = tokenConfigured ? '' : '未配置 ANYAPI_KEY。可以先看预估费用；在 .env 填写密钥并重启服务后才能真正拉取。不要把密钥写进页面或提交到仓库。';
+  tokenBanner.textContent = tokenConfigured ? '' : '未配置 SENDYX_API_KEY。可以先看预估费用；在 .env 填写密钥并重启服务后才能真正拉取。不要把密钥写进页面或提交到仓库。';
   runPull.disabled = !tokenConfigured;
   renderSourceNote();
   scheduleEstimate();
@@ -257,7 +262,7 @@ refreshRate.addEventListener('click', async () => {
 runPull.addEventListener('click', async () => {
   if (!tokenConfigured) return;
   runPull.disabled = true;
-  runMessage.textContent = '正在拉取。AnyAPI 通常几秒到一两分钟，单个来源失败不会丢掉其它结果。';
+  runMessage.textContent = '正在拉取。Sendyx 按页请求，每页 10 条，单个来源失败不会丢掉其它结果。';
   resultMessages.innerHTML = '';
   try {
     const response = await fetch('/api/tiktok-shop/pull', {
@@ -296,14 +301,14 @@ resultBody?.addEventListener('click', async (event) => {
   const button = event.target.closest('[data-detail]');
   if (!button) return;
   if (!tokenConfigured) {
-    runMessage.textContent = '未配置 ANYAPI_KEY，不能拉详情。';
+    runMessage.textContent = '未配置 SENDYX_API_KEY，不能拉详情。';
     return;
   }
   const productId = button.dataset.productId || '';
   const productUrl = button.dataset.productUrl || '';
   button.disabled = true;
   button.textContent = '拉取中…';
-  runMessage.textContent = '正在拉取这一条详情，约 US$ 0.00095。';
+  runMessage.textContent = '正在拉取这一条详情，0.10 积分（约 R$ 0.06）。';
   try {
     const response = await fetch('/api/tiktok-shop/detail', {
       method: 'POST',

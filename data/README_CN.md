@@ -11,5 +11,5 @@
 - inbox
 - public-pages
 - marketplace-public
-- tiktok-shop（巴西 TikTok Shop 最近一次 Apify 拉取结果）
+- tiktok-shop（巴西 TikTok Shop 最近一次 Sendyx 拉取结果）
 - trend_assistant.db
