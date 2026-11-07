@@ -15,7 +15,7 @@ from .scheduler import start_scheduler
 from .settings import settings
 from .sources import MARKET_DEFAULTS, load_manual_imports, load_source_config, normalize_market, public_marketplace_config, public_page_config, save_public_marketplace_config, save_public_page_config
 from .storage import Storage
-from .tiktok_shop_br import TikTokShopConfigError, estimate_pull, load_latest, parse_request, products_to_csv, public_config, pull as pull_tiktok_shop, save_latest
+from .tiktok_shop_br import TikTokShopCallError, TikTokShopConfigError, enrich_saved_product, estimate_pull, load_latest, parse_request, products_to_csv, public_config, pull as pull_tiktok_shop, save_latest
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
@@ -428,6 +428,20 @@ def tiktok_shop_pull(payload: dict[str, Any]):
     except OSError as error:
         result.setdefault("notices", []).append(f"结果已返回，但没能写到本机：{error}")
     return result
+
+@app.post("/api/tiktok-shop/detail")
+def tiktok_shop_detail(payload: dict[str, Any]):
+    try:
+        return enrich_saved_product(payload)
+    except TikTokShopConfigError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except TikTokShopCallError as error:
+        status = 402 if ("402" in str(error) or "余额不足" in str(error)) else 400
+        raise HTTPException(status_code=status, detail=str(error)) from error
+    except (TypeError, ValueError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=f"拉取详情失败：{error.__class__.__name__}: {str(error)[:240]}") from error
 
 @app.get("/api/tiktok-shop/export.csv")
 def tiktok_shop_export():

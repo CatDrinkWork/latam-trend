@@ -494,6 +494,7 @@ def normalize_detail_row(item: dict[str, Any], *, product_url: str, rate: float)
     product["specifications"] = _specifications_text(item.get("specifications"))
     product["skus"] = _normalize_skus(item.get("skus"))
     price_max = None if item.get("originalPrice") in (None, "") else _money(item.get("originalPrice"))
+    product["detail_fetched"] = True
     product["source_kind"] = "detail"
     product["source_actor"] = DETAIL_OP
     product["source_query"] = product_url
@@ -898,6 +899,8 @@ def anyapi_post(path: str, body: dict[str, Any], timeout_seconds: int) -> dict[s
         raise TikTokShopCallError(f"AnyAPI 请求失败：{error.__class__.__name__}") from error
     if response.status_code in {401, 403}:
         raise TikTokShopCallError("AnyAPI 密钥无效或未授权。请检查 .env 里的 ANYAPI_KEY，不要把密钥提交到仓库。")
+    if response.status_code == 402:
+        raise TikTokShopCallError("AnyAPI 余额不足（HTTP 402）。请到 AnyAPI 账户充值后再拉这一条详情。")
     if response.status_code >= 400:
         detail = ""
         try:
@@ -1236,6 +1239,99 @@ def products_to_csv(products: list[dict[str, Any]]) -> bytes:
             _csv_cell(product.get("source_query")),
         ])
     return buffer.getvalue().encode("utf-8-sig")
+
+
+def enrich_saved_product(payload: dict[str, Any] | None, *, poster: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
+    """只为表格里的一条商品再请求一次详情，并写回 latest.json。"""
+    payload = payload or {}
+    product_id = _clean_text(payload.get("product_id") or "")
+    url = _clean_text(payload.get("url") or "")
+    if not product_id and url:
+        try:
+            product_id = extract_product_id(url)
+        except ValueError:
+            product_id = ""
+    if not re.fullmatch(r"\d{6,}", product_id) and not _is_tiktok_product_link(url):
+        raise ValueError("这条没有可用的商品 ID 或商品链接，无法拉详情。")
+    if poster is None and not settings.anyapi_key.strip():
+        raise TikTokShopConfigError("未配置 ANYAPI_KEY。请在项目根目录的 .env 里填写后重启服务。不要把密钥写进代码或提交到仓库。")
+    latest = load_latest() or {
+        "market": "BR",
+        "products": [],
+        "brl_cny_rate": settings.brl_cny_rate,
+        "notices": [],
+        "errors": [],
+        "calls": [],
+    }
+    products = list(latest.get("products") or [])
+    row = None
+    for item in products:
+        if product_id and str(item.get("product_id") or "") == product_id:
+            row = item
+            break
+    if row is None and url:
+        for item in products:
+            if _clean_text(item.get("url") or "") == url:
+                row = item
+                break
+    if row is None:
+        row = {"product_id": product_id, "url": url}
+        products.append(row)
+    if url and not _is_tiktok_product_link(_clean_text(row.get("url") or "")) and _is_tiktok_product_link(url):
+        row["url"] = url
+    if product_id and not row.get("product_id"):
+        row["product_id"] = product_id
+    raw_rate = payload.get("brl_cny_rate", None)
+    if raw_rate in (None, ""):
+        rate = float(row.get("fx_brl_cny") or latest.get("brl_cny_rate") or settings.brl_cny_rate)
+        rate_source = "已保存结果"
+    else:
+        rate = float(raw_rate)
+        rate_source = "本次输入"
+    request = PullRequest(
+        shops=[],
+        keywords=[],
+        products=[],
+        max_items=1,
+        store_source="anyapi",
+        title_contains="",
+        brl_cny_rate=rate,
+        rate_source=rate_source,
+        max_charge_usd=max(Decimal(str(settings.tiktok_shop_max_charge_usd)), DETAIL_COST),
+        timeout_seconds=max(15, int(settings.tiktok_shop_timeout_seconds)),
+        with_details=False,
+    )
+    send = poster or anyapi_post
+    budget = _Budget(request.max_charge_usd)
+    rows, notes, fails, calls = _pull_detail(send, detail_request_url(row), request, budget)
+    if fails and not rows:
+        raise TikTokShopCallError(fails[0])
+    _merge(products, rows)
+    updated_id = str((rows[0].get("product_id") if rows else "") or product_id)
+    updated = next((item for item in products if str(item.get("product_id") or "") == updated_id), rows[0] if rows else row)
+    latest["products"] = products
+    spent = budget.known
+    previous = latest.get("actual_cost_usd")
+    latest["actual_cost_usd"] = _usd((Decimal(str(previous)) if previous not in (None, "") else Decimal("0")) + spent)
+    latest.setdefault("calls", [])
+    if isinstance(latest["calls"], list):
+        latest["calls"].extend(calls)
+    if notes:
+        latest.setdefault("notices", [])
+        if isinstance(latest["notices"], list):
+            latest["notices"].extend(notes)
+    try:
+        save_latest(latest)
+    except OSError as error:
+        notes.append(f"详情已返回，但没能写到本机：{error}")
+    cost = _usd(spent)
+    return {
+        "ok": True,
+        "product": updated,
+        "cost_usd": cost,
+        "actual_cost_usd": latest.get("actual_cost_usd"),
+        "message": f"已拉取这一条详情，本次 US$ {cost:.5f}。",
+    }
 
 
 def save_latest(result: dict[str, Any]) -> None:

@@ -15,7 +15,9 @@ from app.tiktok_shop_br import (
     SHOP_PAGE_COST,
     TikTokShopCallError,
     TikTokShopConfigError,
+    anyapi_post,
     anyapi_store_url,
+    enrich_saved_product,
     estimate_pull,
     follow_http_until_app_scheme,
     load_latest,
@@ -406,6 +408,88 @@ def test_docs_envelope_without_output_still_parses():
     assert result["products"][0]["price_currency"] == "BRL"
 
 
+def test_single_row_detail_merges_and_keeps_other_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr("app.tiktok_shop_br.settings", replace(settings, tiktok_shop_dir=tmp_path, anyapi_key="test-key"))
+    save_latest({
+        "market": "BR",
+        "brl_cny_rate": 1.21,
+        "actual_cost_usd": 0.00095,
+        "products": [
+            {
+                "product_id": "1732417183133045601",
+                "title": "Capa",
+                "price_brl": 10,
+                "price_currency": "BRL",
+                "fx_brl_cny": 1.21,
+                "image_url": "https://example.com/cover.jpg",
+                "images": ["https://example.com/cover.jpg"],
+                "url": "https://www.tiktok.com/shop/pdp/1732417183133045601",
+            },
+            {
+                "product_id": "1732417183133045602",
+                "title": "Other",
+                "image_url": "https://example.com/other.jpg",
+                "images": ["https://example.com/other.jpg"],
+            },
+        ],
+    })
+    images = [f"https://example.com/g{index}.jpg" for index in range(4)]
+    poster = FakePoster([_live({
+        "productId": "1732417183133045601",
+        "title": "Capa fosca",
+        "price": "R$ 22,77",
+        "originalPrice": "",
+        "currency": "BRL",
+        "sellerName": "Loja da Capa",
+        "sellerId": "7495123456789",
+        "rating": 4.6,
+        "soldCount": 8,
+        "images": images,
+        "specifications": [],
+    }, cost=0.00095)])
+    result = enrich_saved_product({"product_id": "1732417183133045601"}, poster=poster)
+    assert len(poster.calls) == 1
+    assert poster.calls[0]["path"] == "/v1/run/tiktok_shop.product"
+    assert poster.calls[0]["body"]["url"] == "https://www.tiktok.com/shop/pdp/1732417183133045601"
+    assert result["cost_usd"] == 0.00095
+    assert result["product"]["price_brl"] == 22.77
+    assert result["product"]["seller_name"] == "Loja da Capa"
+    assert result["product"]["images"][:4] == images
+    assert result["product"]["detail_fetched"] is True
+    saved = load_latest()
+    assert [item["product_id"] for item in saved["products"]] == ["1732417183133045601", "1732417183133045602"]
+    assert saved["products"][1]["title"] == "Other"
+    assert saved["products"][0]["image_url"] == images[0]
+    assert saved["actual_cost_usd"] == 0.0019
+
+
+def test_anyapi_402_reports_insufficient_balance(monkeypatch):
+    class Response:
+        status_code = 402
+        text = "payment required"
+
+        def json(self):
+            return {"message": "insufficient balance"}
+
+    class Client:
+        def __init__(self, **_kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def post(self, *_args, **_kwargs):
+            return Response()
+
+    monkeypatch.setattr("app.tiktok_shop_br.settings", replace(settings, anyapi_key="test-key"))
+    monkeypatch.setattr("httpx.Client", Client)
+    with pytest.raises(TikTokShopCallError, match="余额不足"):
+        anyapi_post("/v1/run/tiktok_shop.product", {"url": "https://www.tiktok.com/shop/pdp/1", "region": "BR"}, 15)
+
+
 def test_shop_page_describes_anyapi():
     root = Path(__file__).parents[1]
     index = (root / "app" / "static" / "index.html").read_text(encoding="utf-8")
@@ -420,3 +504,6 @@ def test_shop_page_describes_anyapi():
     assert "/api/tiktok-shop/pull" in script
     assert "/api/tiktok-shop/export.csv" in script
     assert "anyapi" in script
+    assert "拉取详情" in script
+    assert "/api/tiktok-shop/detail" in script
+    assert 'type="checkbox" checked' not in page

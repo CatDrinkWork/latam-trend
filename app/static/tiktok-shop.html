@@ -39,7 +39,7 @@
         <label>花费上限（美元）<input id="max-charge" type="number" min="0.01" max="100" step="0.01" value="1"/></label>
       </div>
       <p id="store-note" class="shop-source-note shop-span"></p>
-      <label class="shop-check shop-span"><input id="with-details" type="checkbox" checked/> 再拉商品详情（默认开启）。约 $0.00095/商品，用来补多张展示图、评分、销量和店铺。AnyAPI 的详情里通常没有长描述。</label>
+      <label class="shop-check shop-span"><input id="with-details" type="checkbox"/> 整表再拉详情（默认关闭）。会按条计费，约 $0.00095/商品。想省钱就保持关闭，在主图旁边对单条点「拉取详情」。</label>
       <div class="shop-controls shop-span">
         <label>1 BRL 兑人民币<input id="fx-rate" type="number" min="0.01" max="100" step="0.0001" value="1.21"/></label>
         <label>汇率来源<span id="fx-source" class="shop-source-note">配置值</span></label>
@@ -81,6 +81,6 @@
     <p id="result-empty" class="shop-empty">还没有结果。填好条件后点「开始拉取」。</p>
   </section>
 </main>
-<script src="/static/tiktok-shop.js?v=20261107-detail"></script>
+<script src="/static/tiktok-shop.js?v=20261107-row"></script>
 </body>
 </html>

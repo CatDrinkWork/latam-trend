@@ -128,8 +128,13 @@ function renderTable(products) {
     const thumb = (url, mainShot) => `<a class="${mainShot ? 'shop-main' : ''}" href="${escapeHtml(url)}" target="_blank" rel="noreferrer"><img class="shop-thumb${mainShot ? ' is-main' : ''}" src="${escapeHtml(url)}" alt="" loading="lazy" referrerpolicy="no-referrer"/>${mainShot ? '<span>主图</span>' : ''}</a>`;
     const shown = rest.slice(0, 8);
     const hidden = rest.length - shown.length;
-    const img = main
-      ? `<div class="shop-gallery">${thumb(main, true)}${shown.map(url => thumb(url, false)).join('')}${hidden > 0 ? `<span class="shop-sub">共 ${gallery.length} 张，还有 ${hidden} 张</span>` : (gallery.length > 1 ? `<span class="shop-sub">共 ${gallery.length} 张</span>` : '')}</div>`
+    const enriched = Boolean(item.detail_fetched) || gallery.length > 1;
+    const canDetail = Boolean(item.product_id || item.url);
+    const detailBtn = canDetail
+      ? `<button type="button" class="shop-detail" data-detail="1" data-product-id="${escapeHtml(item.product_id || '')}" data-product-url="${escapeHtml(item.url || '')}" title="只拉这一条，约 US$ 0.00095">${enriched ? '再拉详情' : '拉取详情'}</button>`
+      : '';
+    const img = (main || detailBtn)
+      ? `<div class="shop-gallery">${main ? thumb(main, true) : ''}${detailBtn}${shown.map(url => thumb(url, false)).join('')}${hidden > 0 ? `<span class="shop-sub">共 ${gallery.length} 张，还有 ${hidden} 张</span>` : (gallery.length > 1 ? `<span class="shop-sub">共 ${gallery.length} 张</span>` : '')}</div>`
       : '';
     const desc = item.description ? `<span class="shop-desc">${escapeHtml(item.description)}</span>` : '';
     const specs = item.specifications ? `<span class="shop-sub">规格：${escapeHtml(item.specifications)}</span>` : '';
@@ -285,6 +290,49 @@ exportJson.addEventListener('click', () => {
   link.download = 'tiktok-shop-br.json';
   link.click();
   URL.revokeObjectURL(link.href);
+});
+
+resultBody?.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-detail]');
+  if (!button) return;
+  if (!tokenConfigured) {
+    runMessage.textContent = '未配置 ANYAPI_KEY，不能拉详情。';
+    return;
+  }
+  const productId = button.dataset.productId || '';
+  const productUrl = button.dataset.productUrl || '';
+  button.disabled = true;
+  button.textContent = '拉取中…';
+  runMessage.textContent = '正在拉取这一条详情，约 US$ 0.00095。';
+  try {
+    const response = await fetch('/api/tiktok-shop/detail', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ product_id: productId, url: productUrl, brl_cny_rate: Number(fxRate.value || 0) || undefined })
+    });
+    const body = await response.json();
+    if (!response.ok) {
+      runMessage.textContent = body.detail || '拉取详情失败。';
+      button.disabled = false;
+      button.textContent = '拉取详情';
+      return;
+    }
+    const products = latest?.products || [];
+    const nextId = String(body.product?.product_id || productId);
+    const index = products.findIndex(item => String(item.product_id || '') === nextId);
+    if (index >= 0) products[index] = body.product;
+    else products.push(body.product);
+    if (!latest) latest = { products };
+    latest.products = products;
+    if (body.actual_cost_usd != null) latest.actual_cost_usd = body.actual_cost_usd;
+    renderTable(products);
+    renderCosts(latest.estimate || null, latest);
+    runMessage.textContent = body.message || '已拉取这一条详情。';
+  } catch (_) {
+    runMessage.textContent = '拉取详情失败，请确认服务仍在运行。';
+    button.disabled = false;
+    button.textContent = '拉取详情';
+  }
 });
 
 document.querySelector('#with-details')?.addEventListener('change', scheduleEstimate);

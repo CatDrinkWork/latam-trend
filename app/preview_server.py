@@ -11,7 +11,7 @@ from .netinfo import access_lines
 from .research import run_research
 from .settings import settings
 from .sources import MARKET_DEFAULTS, load_source_config, normalize_market, public_marketplace_config, public_page_config, save_public_marketplace_config, save_public_page_config
-from .tiktok_shop_br import TikTokShopConfigError, estimate_pull, load_latest, parse_request, products_to_csv, public_config, pull as pull_tiktok_shop, save_latest
+from .tiktok_shop_br import TikTokShopCallError, TikTokShopConfigError, enrich_saved_product, estimate_pull, load_latest, parse_request, products_to_csv, public_config, pull as pull_tiktok_shop, save_latest
 from .storage import Storage
 
 ROOT = Path(__file__).parent
@@ -140,6 +140,17 @@ class Handler(BaseHTTPRequestHandler):
             except (AIImageError, TypeError, ValueError, json.JSONDecodeError) as error:
                 return self._send(400, json.dumps({"detail": str(error)}, ensure_ascii=False))
             return self._send(200, json.dumps({**result, "message": "已生成或复用该热点的 3 张原创二创预览"}, ensure_ascii=False))
+        if parsed.path == "/api/tiktok-shop/detail":
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                payload = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                result = enrich_saved_product(payload)
+            except (TikTokShopConfigError, TikTokShopCallError, TypeError, ValueError, json.JSONDecodeError) as error:
+                status = 402 if isinstance(error, TikTokShopCallError) and ("402" in str(error) or "余额不足" in str(error)) else 400
+                return self._send(status, json.dumps({"detail": str(error)}, ensure_ascii=False))
+            except Exception as error:
+                return self._send(500, json.dumps({"detail": f"拉取详情失败：{error.__class__.__name__}: {str(error)[:240]}"}, ensure_ascii=False))
+            return self._send(200, json.dumps(result, ensure_ascii=False))
         if parsed.path in {"/api/tiktok-shop/estimate", "/api/tiktok-shop/pull"}:
             try:
                 length = int(self.headers.get("Content-Length", "0"))
